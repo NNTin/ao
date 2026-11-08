@@ -10,6 +10,7 @@
 set -euo pipefail
 
 mobile="$(cd "$(dirname "$0")/.." && pwd)"
+repo="$(cd "$mobile/../.." && pwd)"
 out="$mobile/build"
 image="reactnativecommunity/react-native-android:latest"
 keydir="${AO_ANDROID_KEY_DIR:-$HOME/.config/ao-android}"
@@ -35,13 +36,17 @@ version="$(node -p "require('$mobile/app.json').expo.version")"
 commit="$(git -C "$mobile" rev-parse --short=10 HEAD)"
 apk="$out/ao-nntin-$version-$commit.apk"
 
+# A new named volume belongs to root; the build runs as this user.
+docker run --rm -v ao-mobile-build-cache:/cache "$image" \
+	sh -c "mkdir -p /cache/npm /cache/gradle && chown -R $(id -u):$(id -g) /cache"
+
 echo "== Building the APK in $image (arm64-v8a)"
 docker run --rm -u "$(id -u):$(id -g)" \
 	-e HOME=/tmp/home -e GRADLE_USER_HOME=/cache/gradle -e npm_config_cache=/cache/npm \
 	-e SENTRY_DISABLE_AUTO_UPLOAD=true -e EXPO_NO_TELEMETRY=1 -e CI=1 \
 	-e ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a \
-	-v "$mobile:/app" -v ao-mobile-build-cache:/cache -v "$keydir:/keys:ro" \
-	-w /app "$image" bash -euo pipefail -c '
+	-v "$repo:/repo" -v ao-mobile-build-cache:/cache -v "$keydir:/keys:ro" \
+	-w /repo/packages/mobile "$image" bash -euo pipefail -c '
 		mkdir -p /tmp/home
 		npm ci --no-audit --no-fund
 		npx expo prebuild --platform android --clean --no-install
@@ -50,10 +55,10 @@ docker run --rm -u "$(id -u):$(id -g)" \
 		apk=app/build/outputs/apk/release/app-release.apk
 		tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
 		"$tools/zipalign" -f -p 4 "$apk" /tmp/aligned.apk
-		"$tools/apksigner" sign --ks /keys/release.keystore --ks-key-alias ao \
-			--ks-pass file:/keys/password --key-pass file:/keys/password \
-			--out /app/build/signed.apk /tmp/aligned.apk
-		"$tools/apksigner" verify --print-certs /app/build/signed.apk | head -3'
+		AO_KS_PASS="$(cat /keys/password)" "$tools/apksigner" sign --ks /keys/release.keystore --ks-key-alias ao \
+			--ks-pass env:AO_KS_PASS --key-pass env:AO_KS_PASS \
+			--out /repo/packages/mobile/build/signed.apk /tmp/aligned.apk
+		"$tools/apksigner" verify --print-certs /repo/packages/mobile/build/signed.apk | head -3'
 mv "$mobile/build/signed.apk" "$apk"
 rm -f "$mobile/build/signed.apk.idsig"
 sha256sum "$apk" | sed 's/  .*//' > "$apk.sha256"
