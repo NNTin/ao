@@ -1,3 +1,4 @@
+import { bearerFor, currentBearer, remoteTokens } from "./remote-credentials";
 import {
 	createServer,
 	request as httpRequest,
@@ -173,6 +174,10 @@ function equalsToken(candidate: string, token: string): boolean {
 
 export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = RENDERER_ORIGIN, timing = UPSTREAM_TIMING): Promise<ActiveProxy> {
 	const token = randomBytes(16).toString("hex");
+	// NNTin fork: OIDC hosts authenticate with an access token that is renewed
+	// while the proxy runs; password hosts keep sending their password.
+	if (entry.oidc) await bearerFor(entry);
+	const stopTokenRenewal = entry.oidc ? remoteTokens.keepFresh(entry.url, entry.oidc) : () => undefined;
 	const corsHeaders: Record<string, string> = {
 		"access-control-allow-origin": rendererOrigin,
 		"access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
@@ -261,7 +266,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 			delete out["sec-fetch-dest"];
 		}
 		out.host = upstream.host;
-		out.authorization = `Bearer ${entry.password}`;
+		out.authorization = `Bearer ${currentBearer(entry)}`;
 		if (entry.hostId) out["x-ao-expected-host-id"] = entry.hostId;
 		return out;
 	};
@@ -318,7 +323,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 		// HTTP/1.1 requests do.
 		await verifyUpstream();
 		const socket = new WebSocket(`wss://${upstream.host}${prefix}/api/v1/tunnel`, {
-			headers: { authorization: `Bearer ${entry.password}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) },
+			headers: { authorization: `Bearer ${currentBearer(entry)}`, ...(entry.hostId ? { "x-ao-expected-host-id": entry.hostId } : {}) },
 			perMessageDeflate: false,
 			// An upgrade nobody answers would hold every request waiting on this session.
 			handshakeTimeout: timing.openMs,
@@ -951,6 +956,7 @@ export async function startRemoteProxy(entry: RemoteEntry, rendererOrigin = REND
 				// close() alone waits on keep-alive and tunnelled sockets forever;
 				// a deactivated proxy must actually stop serving.
 				closing = true;
+				stopTokenRenewal();
 				for (const drop of tunnels) drop();
 				server.closeAllConnections();
 				for (const socket of secureSockets) socket.destroy();

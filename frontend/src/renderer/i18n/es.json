@@ -3502,6 +3502,7 @@
 	"remote.removeHost": "Eliminar {{label}}",
 	"remote.setupHint": "Ejecuta ao remote-host enable en el otro equipo para obtener su dirección y contraseña de conexión.",
 	"remote.keepPassword": "Déjalo en blanco para conservar la contraseña actual",
+	"remote.authentikHint": "Leave blank to sign in with Authentik",
 	"remote.saving": "Guardando…",
 	"remote.saveHost": "Guardar host",
 	"remote.removeTitle": "¿Eliminar {{label}}?",

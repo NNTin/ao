@@ -4,11 +4,9 @@ import { useTranslation } from "react-i18next";
 import { aoBridge } from "../../lib/bridge";
 import { disconnectHost } from "../../lib/host-clients";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
-import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import { useCloudSession } from "../../lib/cloud-session";
 import { deleteAccountRemoteHost, readAccountHostDirectory, saveAccountRemoteHost } from "../../lib/account-remote-hosts";
 import { useSettings } from "../../hooks/useSettings";
-import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Button } from "../ui/button";
@@ -24,11 +22,9 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 	const { t } = useTranslation();
 	const enabled = useUiStore((state) => state.remoteHosts);
 	const setEnabled = useUiStore((state) => state.setRemoteHosts);
-	const { status, signIn } = useCloudSession();
+	const { status } = useCloudSession();
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const { available: localAuthAvailable } = useCloudLocalAuth();
-	const openLocalSignIn = useLocalSignInDialogStore((state) => state.openDialog);
 	const [saved, setSaved] = useState<SavedHost[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState("");
@@ -55,9 +51,9 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		}
 	};
 
+	// NNTin fork: remote hosts don't need an AO Cloud account.
 	useEffect(() => {
-		if (status === "authenticated") void load();
-		else setSaved([]);
+		if (status !== "loading") void load();
 		// The bridge is fixed for the lifetime of this Settings page.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [status]);
@@ -74,7 +70,8 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		event.preventDefault();
 		const nextLabel = label.trim();
 		const nextUrl = url.trim();
-		if (!nextLabel || !nextUrl || (!editing?.hostId && !password)) return;
+		// No password: the host signs in with Authentik (the main process opens the browser).
+		if (!nextLabel || !nextUrl) return;
 		setBusy(true);
 		setFormError("");
 		try {
@@ -93,7 +90,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			if (editing?.hostId) await disconnectHost(editing.hostId);
 			if (editing && !editing.hostId && editing.url !== nextUrl) await aoBridge.remotes.remove(editing.url);
 			const current = (await aoBridge.remotes.list()).find((item) => item.url === nextUrl);
-			if (current?.hostId && cloudBaseUrl) {
+			if (current?.hostId && cloudBaseUrl && status === "authenticated") {
 				// With the machine's host key AO Cloud needs its own signature; an AO
 				// Cloud that does not say it takes host keys refuses the field. Read
 				// first: issuing the token moves it from any other account.
@@ -117,7 +114,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setRemoveBusy(true);
 		setRemoveError("");
 		try {
-			if (confirmingRemoval.hostId && cloudBaseUrl) await deleteAccountRemoteHost(cloudBaseUrl, confirmingRemoval.hostId);
+			if (confirmingRemoval.hostId && cloudBaseUrl && status === "authenticated") await deleteAccountRemoteHost(cloudBaseUrl, confirmingRemoval.hostId);
 			await aoBridge.remotes.remove(confirmingRemoval.url);
 			if (confirmingRemoval.hostId) await disconnectHost(confirmingRemoval.hostId);
 			await load();
@@ -129,16 +126,6 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 			setRemoveBusy(false);
 		}
 	};
-
-	if (status !== "authenticated") return (
-		<SettingsSection title={t("settings.remoteHosts")} sectionId="remoteHosts" titleHidden={titleHidden} grouped>
-			<SettingsRow label={t("remote.aoCloud")} description={t("remote.signInDescription")}>{status === "unauthenticated" ? (
-				<Button onClick={() => localAuthAvailable ? openLocalSignIn() : signIn()} size="sm" type="button" variant="quiet">
-					{t("shell.signIn")}
-				</Button>
-			) : null}</SettingsRow>
-		</SettingsSection>
-	);
 
 	return <>
 		<SettingsSection title={t("settings.remoteHosts")} sectionId="remoteHosts" titleHidden={titleHidden} grouped>
@@ -202,11 +189,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 				<p className="settings-content-row text-pretty text-control leading-4 text-settings-muted">{t("remote.setupHint")}</p>
 				<SettingsRow label={t("remote.name")}><Input aria-label={t("remote.name")} className="w-80 max-w-full" disabled={busy} maxLength={64} onChange={(event) => setLabel(event.target.value)} required value={label} /></SettingsRow>
 				<SettingsRow label={t("mobile.address")}><Input aria-label={t("mobile.address")} className="w-80 max-w-full" disabled={busy} inputMode="url" onChange={(event) => setUrl(event.target.value)} placeholder={t("remote.addressPlaceholder")} required value={url} /></SettingsRow>
-				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : undefined} required={!editing?.hostId} type="password" value={password} /></SettingsRow>
+				<SettingsRow label={t("remote.connectionPassword")}><Input aria-label={t("remote.connectionPassword")} autoComplete="off" className="w-80 max-w-full" disabled={busy} onChange={(event) => setPassword(event.target.value)} placeholder={editing?.hostId ? t("remote.keepPassword") : t("remote.authentikHint")} type="password" value={password} /></SettingsRow>
 				<div className="settings-content-row flex items-center justify-end gap-2">
 					{formError ? <p className="mr-auto min-w-0 text-xs text-error" role="alert">{formError}</p> : null}
 					{editing ? <Button disabled={busy} onClick={resetForm} size="sm" type="button" variant="quiet">{t("confirm.cancel")}</Button> : null}
-					<Button disabled={busy || !label.trim() || !url.trim() || (!editing?.hostId && !password)} size="sm" type="submit" variant="quiet">{busy ? t("remote.saving") : editing ? t("remote.saveHost") : t("remote.addHost")}</Button>
+					<Button disabled={busy || !label.trim() || !url.trim()} size="sm" type="submit" variant="quiet">{busy ? t("remote.saving") : editing ? t("remote.saveHost") : t("remote.addHost")}</Button>
 				</div>
 			</SettingsSection>
 		</form>

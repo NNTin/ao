@@ -3,6 +3,7 @@ import * as SecureStore from "expo-secure-store";
 import type { Endpoint } from "./endpoints";
 import type { MachineAppearance } from "./machineAppearance";
 import { clearConfig, loadConfig, saveConfig, type ServerConfig } from "./config";
+import { forgetOidc } from "./oidc";
 
 /**
  * A paired machine.
@@ -191,6 +192,7 @@ export async function removeHost(id: string): Promise<void> {
 		return stored.filter((h) => h.id !== id);
 	});
 	await SecureStore.deleteItemAsync(tokenKey(id));
+	await forgetOidc(id);
 	// A pointer at a machine that no longer exists would resolve to nothing;
 	// clearing it falls back to recency instead.
 	if ((await AsyncStorage.getItem(ACTIVE_HOST_KEY)) === id) await clearActiveHost();

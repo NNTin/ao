@@ -3441,6 +3441,7 @@
 	"remote.removeHost": "{{label}} を削除",
 	"remote.setupHint": "別のマシンで ao remote-host enable を実行し、アドレスと接続パスワードを取得してください。",
 	"remote.keepPassword": "空欄なら現在のパスワードを維持",
+	"remote.authentikHint": "Leave blank to sign in with Authentik",
 	"remote.saving": "保存中…",
 	"remote.saveHost": "ホストを保存",
 	"remote.removeTitle": "{{label}} を削除しますか？",

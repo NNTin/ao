@@ -1,15 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { OidcCredential } from "./remote-oidc";
 
 // Saved desktop connections. Older records have no hostId and must be paired
 // again before a saved password can be sent to their address.
 export type RemoteEntry = {
 	label: string;
 	url: string;
+	/** Connection password; empty for hosts that sign in with OIDC. */
 	password: string;
 	hostId?: string;
 	accountUserId?: string;
+	/** NNTin fork: Authentik (OIDC) sign-in instead of a password. */
+	oidc?: OidcCredential;
 };
 
 export class RemotesFilePermissionError extends Error {
@@ -99,6 +103,7 @@ export function applyRemoteChanges(entry: RemoteEntry, changes: RemoteChanges): 
 		password: changes.password ?? entry.password,
 		hostId: entry.hostId,
 		accountUserId: changes.accountUserId ?? entry.accountUserId,
+		...((changes.oidc ?? entry.oidc) ? { oidc: changes.oidc ?? entry.oidc } : {}),
 	};
 }
 

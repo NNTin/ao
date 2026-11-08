@@ -21,6 +21,7 @@ import { StoreUpdateManager } from "../lib/StoreUpdateManager";
 import { MinimalBackButton } from "../lib/MinimalBackButton";
 import { glassHeaderControl } from "../lib/native-header-items";
 import { LayoutGrid } from "../lib/layoutGrid";
+import { initOidc } from "../lib/oidc";
 import { AppProvider } from "../lib/store";
 import { ThemeProvider, useTheme, useThemeState } from "../lib/ThemeProvider";
 import { loadThemeSettings, type ThemeSettings } from "../lib/themeStore";
@@ -106,7 +107,13 @@ export default function RootLayout() {
 			active = false;
 		};
 	}, []);
-	const ready = fontsSettled && themeSettings !== null;
+	// NNTin fork: saved Authentik sign-ins are loaded (and their access tokens
+	// renewed) before anything connects. initOidc never rejects.
+	const [oidcReady, setOidcReady] = useState(false);
+	useEffect(() => {
+		void initOidc().then(() => setOidcReady(true));
+	}, []);
+	const ready = fontsSettled && themeSettings !== null && oidcReady;
 	useEffect(() => {
 		if (ready) void SplashScreen.hideAsync().catch(() => {});
 	}, [ready]);

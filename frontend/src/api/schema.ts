@@ -5501,6 +5501,11 @@ export interface components {
             extensionVersion?: string;
             hostPath: string;
         };
+        ControllersIdentityAuth: {
+            clientId: string;
+            issuer: string;
+            type: string;
+        };
         ControllersKeepAwakeStatus: {
             active: boolean;
             enabled: boolean;
@@ -6238,6 +6243,7 @@ export interface components {
         };
         IdentityResponse: {
             apiVersion: number;
+            auth?: components["schemas"]["ControllersIdentityAuth"];
             hostId: string;
         };
         ImportReport: {

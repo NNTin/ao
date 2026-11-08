@@ -2,7 +2,9 @@ import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { IncompatibleRemoteVersionError, probeRemote, readRemoteIdentity, type RemoteHealth } from "./remote-request";
+import { bearerFor, remoteTokens } from "./remote-credentials";
+import { signIn, type OidcHostAuth } from "./remote-oidc";
+import { IncompatibleRemoteVersionError, probeRemote, readRemoteIdentity, readRemoteIdentityDetails, type RemoteHealth } from "./remote-request";
 import { findRemote, removeSavedRemote, toHostViews, updateSavedRemote } from "./remotes-ipc";
 import type { RemoteRegistry } from "./remote-registry";
 import { addRemote, readRemotes, updateRemote, type RemoteChanges, type RemoteEntry } from "./remotes-store";
@@ -50,7 +52,22 @@ export type RemotesIpcDeps = {
 	localIdentity: () => Promise<string | null>;
 	probe?: (entry: RemoteEntry) => Promise<RemoteHealth>;
 	identity?: (entry: Pick<RemoteEntry, "url">) => Promise<string>;
+	/** NNTin fork: the identity probe's advertised sign-in method. */
+	identityAuth?: (entry: Pick<RemoteEntry, "url">) => Promise<OidcHostAuth | null>;
+	/** Opens the system browser for an OIDC sign-in. */
+	openExternal?: (url: string) => Promise<void>;
 };
+
+/** Health with the host's current credential; an OIDC host whose token can't be renewed is unauthorized. */
+async function probeWithCredential(entry: RemoteEntry): Promise<RemoteHealth> {
+	let bearer: string;
+	try {
+		bearer = await bearerFor(entry);
+	} catch {
+		return "unauthorized";
+	}
+	return probeRemote(entry, fetch, 5_000, bearer);
+}
 
 class LocalIdentityUnavailableError extends ExpectedIpcError {
 	constructor() { super("Local AO identity is unavailable; remote connection is offline"); }
@@ -63,8 +80,21 @@ class LocalIdentityUnavailableError extends ExpectedIpcError {
  */
 export function registerRemotesIpc(
 	ipcMain: IpcMainLike,
-	{ file, registry, requireAccount, getAccountId, localIdentity, probe = probeRemote, identity = readRemoteIdentity }: RemotesIpcDeps,
+	{
+		file, registry, requireAccount, getAccountId, localIdentity,
+		probe = probeWithCredential,
+		identity = readRemoteIdentity,
+		identityAuth = async (entry) => (await readRemoteIdentityDetails(entry)).auth,
+		openExternal = async () => { throw new ExpectedIpcError("No browser available for sign-in."); },
+	}: RemotesIpcDeps,
 ): void {
+	// NNTin fork: sign in with the host's OIDC provider; the access token goes to
+	// the token manager, the refresh token into the saved entry.
+	const oidcSignIn = async (url: string, auth: OidcHostAuth) => {
+		const { credential, tokens } = await signIn(auth, openExternal);
+		remoteTokens.remember(url, tokens);
+		return credential;
+	};
 	const disconnect = (url: string) => registry.disconnect(url);
 	const refuseSelf = (hostId: string | undefined, localHostId: string | null) => {
 		if (localHostId && hostId === localHostId) throw new ExpectedIpcError("This AO installation is already available locally; a remote connection to itself is not allowed.");
@@ -141,7 +171,13 @@ export function registerRemotesIpc(
 			return "offline" as RemoteHealth;
 		}
 		refuseSelf(hostId, localHostId);
-		const entry = { label: input.label, url: input.url, password: input.password, hostId, accountUserId: account };
+		const entry: RemoteEntry = { label: input.label, url: input.url, password: input.password, hostId, accountUserId: account };
+		if (!input.password) {
+			// No password: the host must advertise an OIDC sign-in.
+			const auth = await identityAuth(input).catch(() => null);
+			if (!auth) return "unauthorized" as RemoteHealth;
+			entry.oidc = await oidcSignIn(input.url, auth);
+		}
 		const health = await checkedProbe(entry, account);
 		if (health === "online") {
 			const previous = (await owned()).find((saved) => saved.hostId === hostId);
@@ -154,11 +190,21 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:update", async (_event, url: string, changes: RemoteChanges) => ordered(async () => {
 		const account = await accountID();
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
-		const { accountUserId: _ignored, ...editable } = changes;
+		const { accountUserId: _ignored, oidc: _signIn, ...editable } = changes;
+		// An OIDC host whose sign-in has lapsed signs in again on save.
+		const saved = (await owned()).find((entry) => entry.url === url);
+		if (saved?.oidc && !editable.password) {
+			const renewed = await bearerFor(saved).then(() => true, () => false);
+			if (!renewed) {
+				const oidc = await oidcSignIn(editable.url ?? url, { type: "oidc", issuer: saved.oidc.issuer, clientId: saved.oidc.clientId });
+				return updateSavedRemote(file, url, { ...editable, oidc }, disconnect, (entry) => checkedProbe(entry, account));
+			}
+		}
 		return updateSavedRemote(file, url, editable, disconnect, (entry) => checkedProbe(entry, account));
 	}));
 	ipcMain.handle("remotes:remove", async (_event, url: string) => ordered(async () => {
 		if (!(await owned()).some((entry) => entry.url === url)) throw new ExpectedIpcError("Host does not belong to this account.");
+		remoteTokens.forget(url);
 		return removeSavedRemote(file, url, disconnect);
 	}));
 	ipcMain.handle("remotes:connect", async (_event, url: string, hostId?: string) => ordered(async () => {

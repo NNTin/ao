@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { aoBridge } from "../lib/bridge";
 import { connectHost, connectedHosts, disconnectHost } from "../lib/host-clients";
+import { LOCAL_REMOTE_ACCOUNT } from "../../shared/remote-account";
 import { useCloudSession } from "../lib/cloud-session";
 import { listAccountRemoteHosts } from "../lib/account-remote-hosts";
 import { useSettings } from "./useSettings";
@@ -30,10 +31,11 @@ export type RemoteHost = {
 export function useRemoteHosts(): { hosts: RemoteHost[]; refresh: () => Promise<void> } {
 	const remoteHostsEnabled = useUiStore((state) => state.remoteHosts);
 	const { status, session } = useCloudSession();
-	const accountId = session?.user.id ?? "";
+	// NNTin fork: remote hosts work without AO Cloud (Authentik sign-in per host).
+	const accountId = session?.user.id ?? LOCAL_REMOTE_ACCOUNT;
 	const { settings } = useSettings();
-	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const enabled = remoteHostsEnabled && status === "authenticated" && Boolean(accountId);
+	const cloudBaseUrl = status === "authenticated" ? settings?.cloudControlPlaneUrl ?? "" : "";
+	const enabled = remoteHostsEnabled && status !== "loading";
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
 	const accountRef = useRef(accountId);

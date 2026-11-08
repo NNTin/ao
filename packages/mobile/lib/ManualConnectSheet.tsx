@@ -7,7 +7,8 @@ import { saveHost, setActiveHost, renameHost, type Host } from "./hosts";
 import { AccountManagedHostError, adoptManualConnection, DifferentMachineError, persistManualHostEdit } from "./manualConnect";
 import { configForEndpoint } from "./connect";
 import { normalizeServerHost } from "./endpoints";
-import { probeEndpoint, probeIdentity } from "./connectRuntime";
+import { probeEndpoint, probeIdentityDetails } from "./connectRuntime";
+import { signInToHost, type OidcHostAuth } from "./oidc";
 import { IncompatibleHostVersionError } from "./race";
 import {
 	classifyConnectionFailure,
@@ -66,8 +67,14 @@ export function ManualConnectSheet({ onConnected, editingHost, editingEndpointIn
 			}
 			// Identity is public; reject unsupported hosts before presenting a password.
 			let hostId = "";
-			try { hostId = await probeIdentity(target); }
+			let auth: OidcHostAuth | null = null;
+			try { ({ hostId, auth } = await probeIdentityDetails(target)); }
 			catch (error) { if (error instanceof IncompatibleHostVersionError) throw error; }
+			// NNTin fork: no password and the machine signs in with Authentik.
+			if (!target.password && auth && hostId) {
+				if (!await signInToHost(hostId, auth)) return;
+				target.hostId = hostId;
+			}
 			// Verify BEFORE persisting. pingServer takes the config it is handed, so
 			// nothing needs to be saved to test it — and saving first would leave
 			// known-bad credentials on disk. The background poller retries every 8s,
@@ -119,7 +126,7 @@ export function ManualConnectSheet({ onConnected, editingHost, editingEndpointIn
 	const title = editingHost ? "Edit connection" : "Connect manually";
 	const subtitle = editingHost
 		? "Update this machine's name, address, port, password, or TLS setting."
-		: "Name this machine, then enter the address and password from Connect Mobile or ao remote-host enable.";
+		: "Name this machine, then enter its address. Leave the password blank to sign in with Authentik.";
 	const form = (
 		<>
 			<Field
@@ -146,7 +153,7 @@ export function ManualConnectSheet({ onConnected, editingHost, editingEndpointIn
 					<TextInput
 						value={cfg.password}
 						onChangeText={set("password")}
-						placeholder="Connection password"
+						placeholder="Password (blank: sign in with Authentik)"
 						placeholderTextColor={t.textFaint}
 						{...textSelectionColors(t)}
 						autoCapitalize="none"

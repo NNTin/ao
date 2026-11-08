@@ -3441,6 +3441,7 @@
 	"remote.removeHost": "{{label}} entfernen",
 	"remote.setupHint": "Führen Sie ao remote-host enable auf dem anderen Computer aus, um Adresse und Verbindungspasswort zu erhalten.",
 	"remote.keepPassword": "Leer lassen, um das aktuelle Passwort beizubehalten",
+	"remote.authentikHint": "Leer lassen, um sich mit Authentik anzumelden",
 	"remote.saving": "Wird gespeichert…",
 	"remote.saveHost": "Host speichern",
 	"remote.removeTitle": "{{label}} entfernen?",

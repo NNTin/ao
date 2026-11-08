@@ -237,11 +237,14 @@ import {
 import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenuTemplate } from "./main/menu";
 import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
+import { configureRemoteTokens } from "./main/remote-credentials";
+import { LOCAL_REMOTE_ACCOUNT } from "./shared/remote-account";
 import { registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
+import { updateRemote } from "./main/remotes-store";
 import { createLocalHostIdentity } from "./main/remote-request";
 import { RemoteRegistry } from "./main/remote-registry";
 import { startRemoteProxy } from "./main/remote-proxy";
-import { captureMainError, ExpectedIpcError, installIpcErrorCapture, setMainErrorSink, type MainErrorReason } from "./main/main-error-capture";
+import { captureMainError, installIpcErrorCapture, setMainErrorSink, type MainErrorReason } from "./main/main-error-capture";
 
 // Every ipcMain.handle registered from here on reports unexpected throws.
 installIpcErrorCapture(ipcMain);
@@ -3147,13 +3150,15 @@ const remoteRegistry = new RemoteRegistry((entry) => {
 	const devUrl = typeof MAIN_WINDOW_VITE_DEV_SERVER_URL === "undefined" ? undefined : MAIN_WINDOW_VITE_DEV_SERVER_URL;
 	return startRemoteProxy(entry, devUrl ? new URL(devUrl).origin : RENDERER_ORIGIN);
 });
+// NNTin fork: remote hosts sign in with Authentik, so they don't need an AO
+// Cloud account. Without one, hosts belong to the local pseudo-account.
+configureRemoteTokens(async (url, oidc) => { await updateRemote(remotesFilePath(), url, { oidc }); });
 registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
 	registry: remoteRegistry,
-	requireAccount: async () => {
-		if (!await getCloudSession(cloudDataDir())) throw new ExpectedIpcError("Sign in to AO Cloud to use remote hosts.");
-	},
-	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? "",
+	requireAccount: async () => undefined,
+	getAccountId: async () => (await getCloudSession(cloudDataDir()))?.user.id ?? LOCAL_REMOTE_ACCOUNT,
+	openExternal: (url) => shell.openExternal(url),
 	localIdentity: createLocalHostIdentity(() => daemonStatus.state === "ready" && daemonStatus.port
 		? { port: daemonStatus.port, pid: daemonStatus.pid, generation: daemonAttachmentGeneration }
 		: null),
@@ -3823,6 +3828,10 @@ app.on("second-instance", (_event, argv) => {
 // A live updater additionally requires a signed + notarized build — see
 // frontend/docs/desktop-release.md.
 function initAutoUpdates(): void {
+	// NNTin fork: this build comes from the private fork; the upstream update
+	// feed would replace it with an official release. Update by rebuilding
+	// (docs/nntin/windows-build.md).
+	if (FORK_DISABLES_AUTO_UPDATES) return;
 	if (!app.isPackaged) return;
 	const runFile = runFilePath();
 	if (!runFile) return;
@@ -3835,6 +3844,8 @@ function initAutoUpdates(): void {
 	setRendererSink(() => getShellWebContents());
 	void ensureUpdatePrefs(stateDir).then(() => startAutoUpdates(stateDir));
 }
+
+const FORK_DISABLES_AUTO_UPDATES = true;
 
 // Resolve the bundle path `ao start` will later `open` and stat as a usable app.
 // On macOS process.execPath is .../Agent Orchestrator.app/Contents/MacOS/<exe>;

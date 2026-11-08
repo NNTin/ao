@@ -1,6 +1,6 @@
 {
 	"expo": {
-		"name": "Orchestrator",
+		"name": "AO (NNTin)",
 		"slug": "ao-mobile",
 		"version": "2.2.0",
 		"runtimeVersion": {
@@ -10,16 +10,14 @@
 		"icon": "./assets/icon.png",
 		"userInterfaceStyle": "automatic",
 		"backgroundColor": "#0a0b0d",
-		"scheme": ["aomobile", "ao-app"],
+		"scheme": ["aomobile", "ao-app", "ao-nntin"],
 		"updates": {
-			"url": "https://u.expo.dev/2d7dec61-2206-4943-8582-a37e160907ea",
-			"checkAutomatically": "ON_LOAD",
-			"fallbackToCacheTimeout": 0
+			"enabled": false
 		},
 		"ios": {
 			"icon": "./assets/AO.icon",
 			"supportsTablet": true,
-			"bundleIdentifier": "aoagents.ao",
+			"bundleIdentifier": "xyz.nntin.ao",
 			"config": {
 				"usesNonExemptEncryption": false
 			},
@@ -56,7 +54,7 @@
 			}
 		},
 		"android": {
-			"package": "aoagents.dev",
+			"package": "xyz.nntin.ao",
 			"googleServicesFile": "./google-services.json",
 			"adaptiveIcon": {
 				"backgroundImage": "./assets/android-icon-background.png",

@@ -3423,6 +3423,7 @@
 	"remote.removeHost": "移除 {{label}}",
 	"remote.setupHint": "在另一台机器上运行 ao remote-host enable，获取地址和连接密码。",
 	"remote.keepPassword": "留空则保留当前密码",
+	"remote.authentikHint": "Leave blank to sign in with Authentik",
 	"remote.saving": "正在保存…",
 	"remote.saveHost": "保存主机",
 	"remote.removeTitle": "移除 {{label}}？",

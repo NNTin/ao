@@ -3441,6 +3441,7 @@
 	"remote.removeHost": "{{label}} 제거",
 	"remote.setupHint": "다른 컴퓨터에서 ao remote-host enable을 실행해 주소와 연결 비밀번호를 확인하세요.",
 	"remote.keepPassword": "비워 두면 현재 비밀번호 유지",
+	"remote.authentikHint": "Leave blank to sign in with Authentik",
 	"remote.saving": "저장 중…",
 	"remote.saveHost": "호스트 저장",
 	"remote.removeTitle": "{{label}}을(를) 제거할까요?",

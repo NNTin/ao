@@ -1,6 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as SecureStore from "expo-secure-store";
 import { normalizeServerHost, type EndpointKind } from "./endpoints";
+import { bearerHeader } from "./bearer";
+import { initOidc } from "./oidc";
 import { useCallback, useEffect, useState } from "react";
 
 // The user points the app at their AO daemon (over Tailscale/LAN). We store the
@@ -42,10 +44,12 @@ export const DEFAULT_CONFIG: ServerConfig = {
 
 export function authHeaders(cfg: ServerConfig): Record<string, string> {
 	return {
-		...(cfg.password ? { Authorization: `Bearer ${cfg.password}` } : {}),
+		...bearerHeader(cfg),
 		...(cfg.hostId ? { "X-AO-Expected-Host-ID": cfg.hostId } : {}),
 	};
 }
+
+export { bearerHeader } from "./bearer";
 
 export { normalizeServerHost } from "./endpoints";
 
@@ -57,6 +61,8 @@ const KEY = "ao.serverConfig";
 const PW_KEY = "ao.serverPassword";
 
 export async function loadConfig(): Promise<ServerConfig> {
+	// Saved Authentik sign-ins must be loaded before the first request.
+	await initOidc();
 	try {
 		const raw = await AsyncStorage.getItem(KEY);
 		const parsed = raw ? (JSON.parse(raw) as Partial<ServerConfig>) : {};

@@ -8,7 +8,7 @@ const remotes = vi.hoisted(() => ({
 	disconnect: vi.fn(),
 	connected: vi.fn(),
 }));
-const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated" }));
+const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated" | "loading" }));
 
 vi.mock("../lib/bridge", () => ({ aoBridge: { remotes } }));
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, session: account.status === "authenticated" ? { user: { id: "user-a" } } : null }) }));
@@ -45,19 +45,21 @@ it("does not connect to saved boxes until Remote hosts is enabled", async () => 
 	expect(remotes.connect).not.toHaveBeenCalled();
 });
 
-it("requires AO sign-in and disconnects remote hosts on sign-out", async () => {
+// NNTin fork: remote hosts sign in with Authentik, not with AO Cloud.
+it("connects remote hosts without an AO Cloud sign-in", async () => {
 	useUiStore.setState({ remoteHosts: true });
 	account.status = "unauthenticated";
-	const { result, rerender } = renderHook(() => useRemoteHosts());
+	const { result } = renderHook(() => useRemoteHosts());
+	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
+	expect(connectedHosts()).toEqual(expect.arrayContaining(["box-a", "box-b"]));
+});
+
+it("waits for the AO Cloud session to load", () => {
+	useUiStore.setState({ remoteHosts: true });
+	account.status = "loading";
+	const { result } = renderHook(() => useRemoteHosts());
 	expect(result.current.hosts).toEqual([]);
 	expect(remotes.list).not.toHaveBeenCalled();
-	account.status = "authenticated";
-	rerender();
-	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
-	account.status = "unauthenticated";
-	rerender();
-	await waitFor(() => expect(result.current.hosts).toEqual([]));
-	expect(connectedHosts()).toEqual([]);
 });
 
 it("connects both saved boxes and exposes their stable IDs", async () => {

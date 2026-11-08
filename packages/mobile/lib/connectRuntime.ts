@@ -8,6 +8,8 @@
  * provides. Treat the shapes as correct and the runtime behaviour as claimed
  * until it has been run. See docs for the local end-to-end check.
  */
+import { bearerHeader } from "./bearer";
+import { parseIdentityAuth, type OidcHostAuth } from "./oidcIdentity";
 import { type ConnectDeps, connectHost, type ConnectResult } from "./connect";
 import type { ServerConfig } from "./config";
 import { type Endpoint, endpointBaseUrl } from "./endpoints";
@@ -97,10 +99,20 @@ export async function probeIdentity(cfg: {
 	httpPort: string;
 	secure?: boolean;
 }): Promise<string> {
+	return (await probeIdentityDetails(cfg)).hostId;
+}
+
+/** The identity probe with the machine's advertised sign-in method (NNTin fork). */
+export async function probeIdentityDetails(cfg: {
+	host: string;
+	httpPort: string;
+	secure?: boolean;
+}): Promise<{ hostId: string; auth: OidcHostAuth | null }> {
 	const base = `${cfg.secure ? "https" : "http"}://${cfg.host}:${cfg.httpPort}`;
 	const res = await fetch(`${base}/api/v1/identity`, { method: "GET" });
 	if (!res.ok) throw new Error(`identity probe returned ${res.status}`);
-	return identityHost((await res.json()) as { hostId?: unknown; apiVersion?: unknown });
+	const body = (await res.json()) as { hostId?: unknown; apiVersion?: unknown };
+	return { hostId: identityHost(body), auth: parseIdentityAuth(body) };
 }
 
 /** On a host mismatch (or ambiguous auth rejection), re-race verified endpoints. */
@@ -147,7 +159,7 @@ export async function fetchAdvertisedEndpoints(config: ServerConfig): Promise<En
 		const base = `${config.secure ? "https" : "http"}://${config.host}:${config.httpPort}`;
 		const res = await fetch(`${base}/api/v1/endpoints`, {
 			headers: {
-				...(config.password ? { Authorization: `Bearer ${config.password}` } : {}),
+				...bearerHeader(config),
 				...(config.hostId ? { "X-AO-Expected-Host-ID": config.hostId } : {}),
 			},
 			signal: controller.signal,

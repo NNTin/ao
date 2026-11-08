@@ -1,4 +1,5 @@
 import { parseDaemonProbe } from "../shared/daemon-attach";
+import { parseIdentityAuth, type OidcHostAuth } from "./remote-oidc";
 import type { RemoteEntry } from "./remotes-store";
 
 // Remote HTTP lives in the main process for two reasons: the renderer's origin
@@ -48,6 +49,15 @@ export async function readRemoteIdentity(
 	fetchImpl: FetchImpl = fetch,
 	signal: AbortSignal = AbortSignal.timeout(5_000),
 ): Promise<string> {
+	return (await readRemoteIdentityDetails(entry, fetchImpl, signal)).hostId;
+}
+
+/** The identity probe with the host's advertised sign-in method (NNTin fork). */
+export async function readRemoteIdentityDetails(
+	entry: Pick<RemoteEntry, "url">,
+	fetchImpl: FetchImpl = fetch,
+	signal: AbortSignal = AbortSignal.timeout(5_000),
+): Promise<{ hostId: string; auth: OidcHostAuth | null }> {
 	const base = (entry.url.includes("://") ? entry.url : `http://${entry.url}`).replace(/\/+$/, "");
 	const url = new URL(`${base}/api/v1/identity`);
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
@@ -58,13 +68,14 @@ export async function readRemoteIdentity(
 	if (typeof body.hostId !== "string" || body.hostId === "") throw new Error("remote identity probe returned no host ID");
 	if (body.hostId === "local") throw new Error("remote identity probe returned reserved local host ID");
 	if (body.apiVersion !== 1) throw new IncompatibleRemoteVersionError();
-	return body.hostId;
+	return { hostId: body.hostId, auth: parseIdentityAuth(body) };
 }
 
 export async function probeRemote(
 	entry: RemoteEntry,
 	fetchImpl: FetchImpl = fetch,
 	timeoutMs = 5_000,
+	bearer: string = entry.password,
 ): Promise<RemoteHealth> {
 	try {
 		const base = (entry.url.includes("://") ? entry.url : `http://${entry.url}`).replace(/\/+$/, "");
@@ -75,7 +86,7 @@ export async function probeRemote(
 			method: "GET",
 			redirect: "error",
 			headers: {
-				Authorization: `Bearer ${entry.password}`,
+				Authorization: `Bearer ${bearer}`,
 				...(entry.hostId ? { "X-AO-Expected-Host-ID": entry.hostId } : {}),
 			},
 			signal: AbortSignal.timeout(timeoutMs),

@@ -39,16 +39,26 @@ afterEach(() => {
 	remotes.remove.mockClear();
 });
 
-it("does not expose saved hosts or pairing controls before account sign-in", () => {
+// NNTin fork: remote hosts sign in with Authentik, not with AO Cloud.
+it("lists saved hosts and pairing controls without an AO Cloud sign-in", async () => {
 	account.status = "unauthenticated";
 	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
 	renderSettings();
-	// The row names the requirement; the action is a short ghost "Sign in".
-	expect(screen.getByText("AO Cloud")).toBeVisible();
-	expect(screen.getByText("Sign in to connect remote hosts.")).toBeVisible();
-	expect(screen.getByRole("button", { name: "Sign in" })).toBeVisible();
-	expect(screen.queryByRole("button", { name: "Edit Box A" })).toBeNull();
-	expect(remotes.list).not.toHaveBeenCalled();
+	expect(await screen.findByRole("button", { name: "Edit Box A" })).toBeVisible();
+	expect(screen.queryByText("Sign in to connect remote hosts.")).toBeNull();
+	expect(remotes.list).toHaveBeenCalled();
+});
+
+it("adds a host without a password so it signs in with Authentik", async () => {
+	account.status = "unauthenticated";
+	renderSettings();
+	const password = screen.getByLabelText("Connection password");
+	expect(password).not.toBeRequired();
+	expect(password).toHaveAttribute("placeholder", "Leave blank to sign in with Authentik");
+	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "NUC" } });
+	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "https://ao.example" } });
+	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
+	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({ label: "NUC", url: "https://ao.example", password: "" }));
 });
 
 it("does not connect a newly paired host after Remote hosts is turned off", async () => {
@@ -98,7 +108,6 @@ it("explains how to re-pair a saved host without an identity", async () => {
 	await screen.findByText(/Old Box/);
 	expect(screen.getByText(/edit this host and enter its connection password/i)).toBeVisible();
 	fireEvent.click(screen.getByRole("button", { name: "Edit Old Box" }));
-	expect(screen.getByLabelText("Connection password")).toBeRequired();
 	fireEvent.change(screen.getByLabelText("Connection password"), { target: { value: "new-secret" } });
 	fireEvent.click(screen.getByRole("button", { name: "Save host" }));
 	await waitFor(() => expect(remotes.add).toHaveBeenCalledWith({

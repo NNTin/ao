@@ -8,6 +8,10 @@ import { RemoteRegistry } from "./remote-registry";
 import { createLocalHostIdentity } from "./remote-request";
 import { ExpectedIpcError, installIpcErrorCapture, resetMainErrorCaptureForTests, setMainErrorSink } from "./main-error-capture";
 
+// NNTin fork: the browser part of the OIDC sign-in is covered by remote-oidc.test.ts.
+const oidcSignIn = vi.hoisted(() => vi.fn());
+vi.mock("./remote-oidc", async (importOriginal) => ({ ...(await importOriginal<typeof import("./remote-oidc")>()), signIn: oidcSignIn }));
+
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>;
 
 // ipcMain stand-in: records what was registered and lets a test invoke it.
@@ -485,5 +489,67 @@ describe("registerRemotesIpc", () => {
 		]);
 		const saved = JSON.parse(await readFile(file, "utf8")) as { remotes: Array<{ password: string }> };
 		expect(saved.remotes[0]?.password).toBe("pairing-password");
+	});
+});
+
+describe("Authentik (OIDC) hosts (NNTin fork)", () => {
+	const ISSUER = "https://auth.example/application/o/ao-remote/";
+
+	async function oidcHost(advertise: boolean) {
+		const seen: Array<string | undefined> = [];
+		const server = createServer((request, response) => {
+			response.setHeader("content-type", "application/json");
+			if (request.url === "/api/v1/identity") {
+				response.end(JSON.stringify({ hostId: "h_nuc", apiVersion: 1, ...(advertise ? { auth: { type: "oidc", issuer: ISSUER, clientId: "ao-remote" } } : {}) }));
+				return;
+			}
+			seen.push(request.headers.authorization);
+			if (request.headers.authorization !== "Bearer access-1") {
+				response.statusCode = 401;
+				response.end("{}");
+				return;
+			}
+			response.end(JSON.stringify({ status: "ok", service: "agent-orchestrator-daemon", pid: 1 }));
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address();
+		if (!address || typeof address === "string") throw new Error("missing test port");
+		return { url: `http://127.0.0.1:${address.port}`, seen, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	}
+
+	it("signs in instead of using a password and saves the credential", async () => {
+		const host = await oidcHost(true);
+		try {
+			oidcSignIn.mockResolvedValueOnce({
+				credential: { issuer: ISSUER, clientId: "ao-remote", refreshToken: "refresh-1" },
+				tokens: { accessToken: "access-1", expiresAt: Date.now() + 600_000 },
+			});
+			const file = await tempFile();
+			const ipc = fakeIpc();
+			const openExternal = vi.fn(async () => undefined);
+			registerRemotes(ipc.ipcMain, { file, requireAccount: signedIn, registry: new RemoteRegistry(async () => { throw new Error("unused"); }), openExternal });
+			await expect(ipc.invoke("remotes:add", { label: "NUC", url: host.url, password: "" })).resolves.toBe("online");
+			expect(oidcSignIn).toHaveBeenCalledWith({ type: "oidc", issuer: ISSUER, clientId: "ao-remote" }, openExternal);
+			expect(host.seen).toEqual(["Bearer access-1"]);
+			const saved = (JSON.parse(await readFile(file, "utf8")).remotes as Array<Record<string, unknown>>).find((entry) => entry.url === host.url);
+			expect(saved).toMatchObject({ hostId: "h_nuc", password: "", oidc: { issuer: ISSUER, clientId: "ao-remote", refreshToken: "refresh-1" } });
+		} finally {
+			await host.close();
+		}
+	});
+
+	it("refuses an empty password for a host without OIDC", async () => {
+		const host = await oidcHost(false);
+		try {
+			const file = await tempFile();
+			const ipc = fakeIpc();
+			registerRemotes(ipc.ipcMain, { file, requireAccount: signedIn, registry: new RemoteRegistry(async () => { throw new Error("unused"); }) });
+			await expect(ipc.invoke("remotes:add", { label: "NUC", url: host.url, password: "" })).resolves.toBe("unauthorized");
+			const saved = JSON.parse(await readFile(file, "utf8")).remotes as Array<{ url: string }>;
+			expect(saved.some((entry) => entry.url === host.url)).toBe(false);
+			expect(host.seen).toEqual([]);
+		} finally {
+			await host.close();
+		}
 	});
 });

@@ -61,3 +61,6 @@ yarn-error.*
 # fingerprint input — so every build came out with a runtime version no normal
 # working tree could reproduce, and no OTA update would ever have matched it.
 google-services.json
+
+# NNTin fork: APKs from scripts/nntin-build-apk.sh
+/build/
