@@ -51,5 +51,5 @@ func IdentityAuthFromEnv() *IdentityAuth {
 	if err != nil || cfg == nil {
 		return nil
 	}
-	return &IdentityAuth{Type: "oidc", Issuer: cfg.Issuer, ClientID: cfg.ClientID}
+	return &IdentityAuth{Type: "oidc", Issuer: cfg.Issuers[0], ClientID: cfg.ClientID}
 }

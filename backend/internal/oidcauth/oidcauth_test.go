@@ -70,7 +70,7 @@ func pad32(b []byte) []byte {
 
 func (ti *testIssuer) verifier(now func() time.Time) *Verifier {
 	return New(Config{
-		Issuer:        ti.issuer,
+		Issuers:       []string{ti.issuer},
 		Audiences:     []string{"ao-client", "aogram-client"},
 		RequiredGroup: "ao-users",
 		HTTPClient:    ti.srv.Client(),
@@ -220,7 +220,7 @@ func TestConfigFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ClientID != "ao-client" || len(cfg.Audiences) != 2 || cfg.RequiredGroup != "ao-users" {
+	if cfg.ClientID != "ao-client" || len(cfg.Audiences) != 2 || cfg.RequiredGroup != "ao-users" || len(cfg.Issuers) != 1 {
 		t.Fatalf("unexpected config %+v", cfg)
 	}
 	v := New(*cfg)
@@ -230,11 +230,40 @@ func TestConfigFromEnv(t *testing.T) {
 	for _, bad := range []map[string]string{
 		{EnvMode: "magic"},
 		{EnvMode: "oidc", EnvIssuer: "http://plain/", EnvAudiences: "a"},
+		{EnvMode: "oidc", EnvIssuer: "https://ok/, http://plain/", EnvAudiences: "a"},
+		{EnvMode: "oidc", EnvAudiences: "a"},
 		{EnvMode: "oidc", EnvIssuer: "https://auth.example/"},
 		{EnvMode: "oidc", EnvIssuer: "https://auth.example/", EnvAudiences: "a", EnvTrustedProxies: "nope"},
 	} {
 		if _, err := ConfigFromEnv(env(bad)); err == nil {
 			t.Errorf("expected error for %v", bad)
 		}
+	}
+}
+
+func TestVerifyAcceptsEachConfiguredIssuer(t *testing.T) {
+	apps, aogram := newTestIssuer(t), newTestIssuer(t)
+	now := time.Now()
+	client := apps.srv.Client()
+	// Both test servers share httptest's certificate, so one client trusts both.
+	v := New(Config{
+		Issuers:    []string{apps.issuer + "x/", apps.issuer, aogram.issuer},
+		Audiences:  []string{"ao-client"},
+		HTTPClient: client,
+		Now:        func() time.Time { return now },
+	})
+	for name, ti := range map[string]*testIssuer{"apps": apps, "aogram": aogram} {
+		if _, err := v.Verify(context.Background(), ti.sign(t, "RS256", "rsa1", ti.claims(now))); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	// A token signed by one issuer's key but claiming the other issuer fails.
+	forged := apps.claims(now)
+	forged["iss"] = aogram.issuer
+	if _, err := v.Verify(context.Background(), apps.sign(t, "RS256", "rsa1", forged)); !errors.Is(err, ErrSignature) {
+		t.Fatalf("cross-issuer token: got %v, want ErrSignature", err)
+	}
+	if apps.jwksHits.Load() != 1 || aogram.jwksHits.Load() != 1 {
+		t.Fatalf("JWKS hits apps=%d aogram=%d", apps.jwksHits.Load(), aogram.jwksHits.Load())
 	}
 }

@@ -61,11 +61,11 @@ mobile apps, authenticated by Authentik (`https://auth.nntin.xyz`, 5.2.10).
 
 ### Authentik
 
-- **Application `ao`**, OAuth2/OIDC provider, **public client** (no secret, PKCE required).
+- **Application `ao-remote`**, OAuth2/OIDC provider, **public client** (no secret, PKCE required).
   - Redirect URIs: the desktop's loopback callback (`http://127.0.0.1:<port>/callback`,
     RFC 8252) and the mobile app's custom scheme (`ao-nntin://auth/callback`).
   - Signing: RS256 with Authentik's certificate; JWKS at
-    `https://auth.nntin.xyz/application/o/ao/jwks/`.
+    `https://auth.nntin.xyz/application/o/ao-remote/jwks/`.
   - Access token lifetime: short (e.g. 10 minutes). Refresh tokens via `offline_access`
     with a long lifetime, revocable per device in Authentik.
   - Access: bound to an Authentik group (e.g. `ao-users`), and the group is also checked
@@ -81,7 +81,8 @@ Implemented in `backend/internal/oidcauth` (verifier) and the remote listener
 
 - New remote auth mode `oidc`, set by env:
   - `AO_REMOTE_AUTH=oidc`
-  - `AO_OIDC_ISSUER=https://auth.nntin.xyz/application/o/ao/`
+  - `AO_OIDC_ISSUER=https://auth.nntin.xyz/application/o/ao-remote/,https://auth.nntin.xyz/application/o/ao-aogram/`
+    (one issuer per Authentik provider; the first is the one the apps sign in with)
   - `AO_OIDC_AUDIENCES=<ao client id>,<aogram client id>`
   - `AO_OIDC_REQUIRED_GROUP=ao-users`
 - In `authMiddleware`, accept `Authorization: Bearer <JWT>` when it verifies: the

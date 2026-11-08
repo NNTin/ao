@@ -1232,7 +1232,7 @@ func Run(buildVersion string) error {
 	}
 	if oidcCfg != nil {
 		lan.SetOIDC(oidcauth.New(*oidcCfg))
-		log.Info("remote listener: OIDC authentication", "issuer", oidcCfg.Issuer, "audiences", oidcCfg.Audiences, "group", oidcCfg.RequiredGroup)
+		log.Info("remote listener: OIDC authentication", "issuers", oidcCfg.Issuers, "audiences", oidcCfg.Audiences, "group", oidcCfg.RequiredGroup)
 	}
 
 	// Restore Connect Mobile across a daemon restart: if the bridge was left

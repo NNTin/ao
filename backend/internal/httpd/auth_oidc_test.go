@@ -55,7 +55,7 @@ func newOIDCFixture(t *testing.T, trusted ...string) *oidcFixture {
 		proxies = append(proxies, n)
 	}
 	f.verifier = oidcauth.New(oidcauth.Config{
-		Issuer: f.issuer, Audiences: []string{"ao-client"}, RequiredGroup: "ao-users",
+		Issuers: []string{f.issuer}, Audiences: []string{"ao-client"}, RequiredGroup: "ao-users",
 		TrustedProxies: proxies, HTTPClient: srv.Client(),
 	})
 	return f

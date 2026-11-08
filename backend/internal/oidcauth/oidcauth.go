@@ -34,7 +34,7 @@ import (
 // Environment variables that configure OIDC mode.
 const (
 	EnvMode           = "AO_REMOTE_AUTH"         // "oidc" enables this package
-	EnvIssuer         = "AO_OIDC_ISSUER"         // e.g. https://auth.nntin.xyz/application/o/ao/
+	EnvIssuer         = "AO_OIDC_ISSUER"         // comma-separated; the first is advertised to the apps
 	EnvAudiences      = "AO_OIDC_AUDIENCES"      // comma-separated accepted aud values (client ids)
 	EnvClientID       = "AO_OIDC_CLIENT_ID"      // public client id advertised to the apps
 	EnvRequiredGroup  = "AO_OIDC_REQUIRED_GROUP" // group every token must carry (empty: none)
@@ -43,7 +43,9 @@ const (
 
 // Config is the verifier configuration.
 type Config struct {
-	Issuer         string
+	// Issuers are the accepted token issuers (one per Authentik provider). The
+	// first is the one the apps sign in with.
+	Issuers        []string
 	Audiences      []string
 	ClientID       string
 	RequiredGroup  string
@@ -66,9 +68,19 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("%s=%q: want oidc or password", EnvMode, mode)
 	}
 	cfg := &Config{
-		Issuer:        strings.TrimSpace(getenv(EnvIssuer)),
 		ClientID:      strings.TrimSpace(getenv(EnvClientID)),
 		RequiredGroup: strings.TrimSpace(getenv(EnvRequiredGroup)),
+	}
+	for _, iss := range strings.Split(getenv(EnvIssuer), ",") {
+		if iss = strings.TrimSpace(iss); iss != "" {
+			if !strings.HasPrefix(iss, "https://") {
+				return nil, fmt.Errorf("%s must list https URLs", EnvIssuer)
+			}
+			cfg.Issuers = append(cfg.Issuers, iss)
+		}
+	}
+	if len(cfg.Issuers) == 0 {
+		return nil, fmt.Errorf("%s is required", EnvIssuer)
 	}
 	for _, aud := range strings.Split(getenv(EnvAudiences), ",") {
 		if aud = strings.TrimSpace(aud); aud != "" {
@@ -84,9 +96,6 @@ func ConfigFromEnv(getenv func(string) string) (*Config, error) {
 			return nil, fmt.Errorf("%s: %w", EnvTrustedProxies, err)
 		}
 		cfg.TrustedProxies = append(cfg.TrustedProxies, n)
-	}
-	if !strings.HasPrefix(cfg.Issuer, "https://") {
-		return nil, fmt.Errorf("%s must be an https URL", EnvIssuer)
 	}
 	if len(cfg.Audiences) == 0 {
 		return nil, fmt.Errorf("%s is required", EnvAudiences)
@@ -119,10 +128,15 @@ var (
 	ErrNoKeysFetched = errors.New("oidc: no signing keys available")
 )
 
-// Verifier checks access tokens against the issuer's keys.
+// Verifier checks access tokens against the issuers' keys.
 type Verifier struct {
-	cfg Config
+	cfg  Config
+	sets map[string]*keySet // by issuer
+}
 
+// keySet is one issuer's cached JWKS.
+type keySet struct {
+	issuer      string
 	mu          sync.Mutex
 	jwksURI     string
 	keys        map[string]crypto.PublicKey
@@ -147,11 +161,15 @@ func New(cfg Config) *Verifier {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Verifier{cfg: cfg}
+	v := &Verifier{cfg: cfg, sets: map[string]*keySet{}}
+	for _, iss := range cfg.Issuers {
+		v.sets[iss] = &keySet{issuer: iss}
+	}
+	return v
 }
 
-// Issuer returns the configured issuer URL.
-func (v *Verifier) Issuer() string { return v.cfg.Issuer }
+// Issuer returns the issuer the apps sign in with.
+func (v *Verifier) Issuer() string { return v.cfg.Issuers[0] }
 
 // ClientID returns the public client id the apps sign in with.
 func (v *Verifier) ClientID() string { return v.cfg.ClientID }
@@ -189,7 +207,19 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 	if err != nil {
 		return nil, ErrMalformed
 	}
-	key, err := v.key(ctx, header.Kid)
+	// The issuer picks the key set, so it is checked against the allowlist
+	// before anything is fetched; the signature then covers it.
+	var unverified struct {
+		Iss string `json:"iss"`
+	}
+	if err := decodeSegment(parts[1], &unverified); err != nil {
+		return nil, ErrMalformed
+	}
+	set, ok := v.sets[unverified.Iss]
+	if !ok {
+		return nil, ErrIssuer
+	}
+	key, err := v.key(ctx, set, header.Kid)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +254,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*Claims, error) {
 	if err := decodeSegment(parts[1], &raw); err != nil {
 		return nil, ErrMalformed
 	}
-	if raw.Iss != v.cfg.Issuer {
+	if raw.Iss != set.issuer {
 		return nil, ErrIssuer
 	}
 	aud, err := audiences(raw.Aud)
@@ -279,56 +309,56 @@ func decodeSegment(seg string, out any) error {
 
 // key returns the public key for kid, fetching the JWKS when it is stale or
 // the key is unknown (at most once per minRefetchInterval).
-func (v *Verifier) key(ctx context.Context, kid string) (crypto.PublicKey, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
+func (v *Verifier) key(ctx context.Context, set *keySet, kid string) (crypto.PublicKey, error) {
+	set.mu.Lock()
+	defer set.mu.Unlock()
 	now := v.cfg.Now()
-	if k, ok := v.keys[kid]; ok && now.Sub(v.fetchedAt) < keyRefreshInterval {
+	if k, ok := set.keys[kid]; ok && now.Sub(set.fetchedAt) < keyRefreshInterval {
 		return k, nil
 	}
-	if v.keys == nil || now.Sub(v.lastAttempt) >= minRefetchInterval {
-		v.lastAttempt = now
-		if err := v.fetchKeys(ctx); err != nil && v.keys == nil {
+	if set.keys == nil || now.Sub(set.lastAttempt) >= minRefetchInterval {
+		set.lastAttempt = now
+		if err := v.fetchKeys(ctx, set); err != nil && set.keys == nil {
 			return nil, fmt.Errorf("%w: %v", ErrNoKeysFetched, err)
 		}
 	}
-	if k, ok := v.keys[kid]; ok {
+	if k, ok := set.keys[kid]; ok {
 		return k, nil
 	}
 	// A token without kid is accepted only when the issuer publishes one key.
-	if kid == "" && len(v.keys) == 1 {
-		for _, k := range v.keys {
+	if kid == "" && len(set.keys) == 1 {
+		for _, k := range set.keys {
 			return k, nil
 		}
 	}
 	return nil, ErrUnknownKey
 }
 
-func (v *Verifier) fetchKeys(ctx context.Context) error {
-	if v.jwksURI == "" {
+func (v *Verifier) fetchKeys(ctx context.Context, set *keySet) error {
+	if set.jwksURI == "" {
 		var disc struct {
 			Issuer  string `json:"issuer"`
 			JWKSURI string `json:"jwks_uri"`
 		}
-		if err := v.getJSON(ctx, strings.TrimSuffix(v.cfg.Issuer, "/")+"/.well-known/openid-configuration", &disc); err != nil {
+		if err := v.getJSON(ctx, strings.TrimSuffix(set.issuer, "/")+"/.well-known/openid-configuration", &disc); err != nil {
 			return fmt.Errorf("discovery: %w", err)
 		}
-		if disc.Issuer != v.cfg.Issuer {
+		if disc.Issuer != set.issuer {
 			return fmt.Errorf("discovery issuer %q does not match configured issuer", disc.Issuer)
 		}
 		if !strings.HasPrefix(disc.JWKSURI, "https://") {
 			return errors.New("discovery jwks_uri is not https")
 		}
-		v.jwksURI = disc.JWKSURI
+		set.jwksURI = disc.JWKSURI
 	}
-	var set struct {
+	var jwks struct {
 		Keys []jwk `json:"keys"`
 	}
-	if err := v.getJSON(ctx, v.jwksURI, &set); err != nil {
+	if err := v.getJSON(ctx, set.jwksURI, &jwks); err != nil {
 		return fmt.Errorf("jwks: %w", err)
 	}
 	keys := map[string]crypto.PublicKey{}
-	for _, k := range set.Keys {
+	for _, k := range jwks.Keys {
 		if k.Use != "" && k.Use != "sig" {
 			continue
 		}
@@ -339,8 +369,8 @@ func (v *Verifier) fetchKeys(ctx context.Context) error {
 	if len(keys) == 0 {
 		return errors.New("jwks has no usable signing keys")
 	}
-	v.keys = keys
-	v.fetchedAt = v.cfg.Now()
+	set.keys = keys
+	set.fetchedAt = v.cfg.Now()
 	return nil
 }
 
