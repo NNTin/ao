@@ -2619,6 +2619,18 @@ type EndpointsResponse struct {
 type IdentityResponse struct {
 	HostID     string `json:"hostId"`
 	APIVersion int    `json:"apiVersion"`
+	// Auth tells clients how to authenticate to this host's remote listener
+	// (NNTin fork). Omitted in password mode. Non-secret: issuer and public
+	// client id only.
+	Auth *IdentityAuth `json:"auth,omitempty"`
+}
+
+// IdentityAuth describes the OIDC sign-in a client performs before it sends
+// requests to the remote listener.
+type IdentityAuth struct {
+	Type     string `json:"type"` // "oidc"
+	Issuer   string `json:"issuer"`
+	ClientID string `json:"clientId"`
 }
 
 // TelemetryIdentityResponse is the body of GET /api/v1/telemetry/identity. A

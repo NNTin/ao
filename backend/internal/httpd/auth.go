@@ -11,11 +11,16 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
+	"github.com/aoagents/agent-orchestrator/backend/internal/oidcauth"
 )
 
 // authState keeps previously valid hashes so a client retrying an old password
 // after rotation cannot lock out a newly paired client behind the same address.
-type authState struct{ hashes atomic.Pointer[authHashes] }
+// NNTin fork: oidc, when set, switches the listener to OIDC access tokens only.
+type authState struct {
+	hashes atomic.Pointer[authHashes]
+	oidc   atomic.Pointer[oidcauth.Verifier]
+}
 type authHashes struct {
 	current string
 	account string
@@ -154,8 +159,15 @@ func sourceKey(r *http.Request) string {
 // stands in for it. A LAN client must not be able to spoof its source with this
 // header.
 func clientSource(r *http.Request) string {
+	return clientSourceVia(r, nil)
+}
+
+// clientSourceVia also trusts CF-Connecting-IP from the reverse proxies the
+// OIDC config names (Traefik in front of Cloudflare's tunnel), so lockouts
+// count each visitor rather than the proxy.
+func clientSourceVia(r *http.Request, v *oidcauth.Verifier) string {
 	src := sourceKey(r)
-	if ip := net.ParseIP(src); ip != nil && ip.IsLoopback() {
+	if ip := net.ParseIP(src); ip != nil && (ip.IsLoopback() || (v != nil && v.TrustedProxy(ip))) {
 		if forwarded := r.Header.Values("CF-Connecting-IP"); len(forwarded) == 1 {
 			if visitor := net.ParseIP(forwarded[0]); visitor != nil {
 				return visitor.String()
@@ -286,8 +298,9 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				next.ServeHTTP(w, r)
 				return
 			}
+			verifier := state.oidc.Load()
 			remoteSrc := sourceKey(r)
-			src := clientSource(r) // for the lockout only
+			src := clientSourceVia(r, verifier) // for the lockout only
 			if lock.blocked(src) {
 				envelope.WriteAPIError(w, r, http.StatusTooManyRequests, "too_many_requests", "LOCKED_OUT",
 					"too many failed attempts; try again shortly", nil)
@@ -299,11 +312,24 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				conn.owner.mu.Lock()
 			}
 			// Record auth atomically with rotation's connection close.
-			authenticated := mobilebridge.PasswordMatches(state.currentHash(), tok) ||
-				mobilebridge.PasswordMatches(state.accountHash(), tok)
+			var authenticated bool
+			var expires time.Time
+			if verifier != nil {
+				// OIDC mode: only a verified access token authenticates; the
+				// connection password and account token are refused.
+				if oidcauth.LooksLikeJWT(tok) {
+					if claims, err := verifier.Verify(r.Context(), tok); err == nil {
+						authenticated, expires = true, claims.ExpiresAt
+					}
+				}
+			} else {
+				authenticated = mobilebridge.PasswordMatches(state.currentHash(), tok) ||
+					mobilebridge.PasswordMatches(state.accountHash(), tok)
+			}
 			if conn != nil {
 				if authenticated {
 					conn.tokenHash = mobilebridge.HashPassword(tok)
+					conn.expires = expires
 				}
 				conn.owner.mu.Unlock()
 			}
@@ -317,6 +343,15 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 					r = r.WithContext(context.WithValue(r.Context(), lanPreviewCookieContextKey{}, true))
 				}
 				next.ServeHTTP(w, r)
+				return
+			}
+			if verifier != nil {
+				if tok != "" {
+					lock.fail(src)
+				}
+				w.Header().Set("WWW-Authenticate", `Bearer error="invalid_token"`)
+				envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "INVALID_TOKEN",
+					"missing, invalid or expired access token; sign in again", nil)
 				return
 			}
 			if !state.retiredPasswordMatches(tok) {

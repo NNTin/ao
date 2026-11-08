@@ -16021,6 +16021,19 @@ components:
       - hostPath
       - channels
       type: object
+    ControllersIdentityAuth:
+      properties:
+        clientId:
+          type: string
+        issuer:
+          type: string
+        type:
+          type: string
+      required:
+      - type
+      - issuer
+      - clientId
+      type: object
     ControllersKeepAwakeStatus:
       properties:
         active:
@@ -18019,6 +18032,8 @@ components:
       properties:
         apiVersion:
           type: integer
+        auth:
+          $ref: '#/components/schemas/ControllersIdentityAuth'
         hostId:
           type: string
       required:

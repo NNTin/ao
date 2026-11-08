@@ -50,6 +50,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/notify"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe/sentryobs"
 	usagepipeline "github.com/aoagents/agent-orchestrator/backend/internal/observe/usage"
+	"github.com/aoagents/agent-orchestrator/backend/internal/oidcauth"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/presence"
 	"github.com/aoagents/agent-orchestrator/backend/internal/preview"
@@ -1223,6 +1224,16 @@ func Run(buildVersion string) error {
 	// the LAN surface and loopback surface never drift apart.
 	lan := httpd.NewMobileLAN(srv.Handler(), hostIdentity.HostID, mobilebridge.DefaultPort, log, telemetrySink)
 	bs.LAN = lan
+	// NNTin fork: OIDC access tokens instead of the connection password. A
+	// broken OIDC configuration must not fall back to password mode.
+	oidcCfg, err := oidcauth.ConfigFromEnv(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("remote auth: %w", err)
+	}
+	if oidcCfg != nil {
+		lan.SetOIDC(oidcauth.New(*oidcCfg))
+		log.Info("remote listener: OIDC authentication", "issuer", oidcCfg.Issuer, "audiences", oidcCfg.Audiences, "group", oidcCfg.RequiredGroup)
+	}
 
 	// Restore Connect Mobile across a daemon restart: if the bridge was left
 	// enabled, re-arm the listener on its last port with the same password

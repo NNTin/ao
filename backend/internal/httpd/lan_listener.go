@@ -14,6 +14,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/oidcauth"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/systeminstall"
 )
@@ -199,6 +200,27 @@ func (m *LANManager) SetAccountTokenHash(hash string) {
 	}
 }
 
+// SetOIDC switches the listener to OIDC access tokens (NNTin fork). A nil
+// verifier restores password mode. Existing connections are closed so every
+// client re-authenticates under the new mode.
+func (m *LANManager) SetOIDC(v *oidcauth.Verifier) {
+	m.transitionMu.Lock()
+	defer m.transitionMu.Unlock()
+	if m.state.oidc.Swap(v) == v {
+		return
+	}
+	m.lock.resetAll()
+	m.mu.Lock()
+	ln := m.ln
+	m.mu.Unlock()
+	if ln != nil {
+		_ = ln.closeConnections("")
+	}
+}
+
+// OIDC returns the active verifier, or nil in password mode.
+func (m *LANManager) OIDC() *oidcauth.Verifier { return m.state.oidc.Load() }
+
 // AccountTokenHash returns the currently accepted account credential digest.
 func (m *LANManager) AccountTokenHash() string { return m.state.accountHash() }
 
@@ -281,6 +303,7 @@ func (m *LANManager) start(port int, host string) (int, error) {
 			m.log.Error("LAN listener serve", "err", err)
 		}
 	}()
+	go tracked.closeExpiredUntil(streamCtx, expirySweepInterval, time.Now)
 	m.log.Info("LAN listener started", "addr", ln.Addr())
 	return boundPort, nil
 }
@@ -381,6 +404,37 @@ func (l *lanListener) closeConnections(tokenHash string) error {
 	return errors.Join(errs...)
 }
 
+// expirySweepInterval is how often connections authenticated with an expired
+// OIDC access token are closed; clients reconnect with a refreshed token.
+const expirySweepInterval = 15 * time.Second
+
+func (l *lanListener) closeExpiredUntil(ctx context.Context, every time.Duration, now func() time.Time) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			l.closeExpired(now())
+		}
+	}
+}
+
+// closeExpired closes connections whose last token expired before now.
+// Password-authenticated connections carry no expiry and are left alone.
+func (l *lanListener) closeExpired(now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for conn := range l.conns {
+		if conn.expires.IsZero() || now.Before(conn.expires) {
+			continue
+		}
+		_ = conn.Conn.Close()
+		delete(l.conns, conn)
+	}
+}
+
 type lanConnContextKey struct{}
 
 type lanConn struct {
@@ -388,6 +442,8 @@ type lanConn struct {
 	owner *lanListener
 	// Last authenticated credential, guarded by owner.mu; includes hijacked streams.
 	tokenHash string
+	// expires is the last OIDC token's expiry (zero for password auth), guarded by owner.mu.
+	expires time.Time
 }
 
 // Preserve the TCP capabilities net/http uses for response copying and sending

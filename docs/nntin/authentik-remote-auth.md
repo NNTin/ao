@@ -14,6 +14,15 @@ mobile apps, authenticated by Authentik (`https://auth.nntin.xyz`, 5.2.10).
 - The user signs in with Authentik. No shared connection password, no AO cloud account.
 - aogram (Telegram bot, same Docker network) keeps working without a human sign-in.
 
+## Decisions
+
+| Topic | Decision |
+| --- | --- |
+| Authentication | Option A below: the daemon validates Authentik-issued JWTs |
+| Mobile | Android, APK built from this fork |
+| Desktop | Windows, installer built from this fork (unsigned) |
+| aogram | Authentik service account (confidential client, client credentials) |
+
 ## How remote access works upstream
 
 | Part | Upstream behaviour | File |
@@ -66,6 +75,10 @@ mobile apps, authenticated by Authentik (`https://auth.nntin.xyz`, 5.2.10).
 
 ### Daemon (Go)
 
+Implemented in `backend/internal/oidcauth` (verifier) and the remote listener
+(`backend/internal/httpd/auth.go`, `lan_listener.go`), enabled in
+`backend/internal/daemon/daemon.go`.
+
 - New remote auth mode `oidc`, set by env:
   - `AO_REMOTE_AUTH=oidc`
   - `AO_OIDC_ISSUER=https://auth.nntin.xyz/application/o/ao/`
@@ -79,8 +92,9 @@ mobile apps, authenticated by Authentik (`https://auth.nntin.xyz`, 5.2.10).
   connections are closed when the token they were opened with expires (the clients
   reconnect with a fresh token), the same mechanism `closeConnections(tokenHash)` uses
   for password rotation.
-- **Preview cookie:** set to an opaque, short-lived, session-scoped value minted by the
-  daemon, not the JWT.
+- **Preview cookie:** unchanged mechanism. The path-scoped, HttpOnly `ao_conn` cookie
+  for preview subresources carries the access token, so it stops working when the
+  token expires.
 - **Lockout:** keyed by the client address from `X-Forwarded-For`, trusted only from
   Traefik's address (`AO_TRUSTED_PROXIES`). It counts invalid tokens.
 - `GET /api/v1/identity` stays unauthenticated. It also returns the issuer and client
