@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { OidcCredential } from "./remote-oidc";
+import { openRefreshToken, sealRefreshToken } from "./remote-oidc-seal";
 
 // Saved desktop connections. Older records have no hostId and must be paired
 // again before a saved password can be sent to their address.
@@ -46,7 +47,8 @@ export async function readRemotes(path: string): Promise<RemoteEntry[]> {
 	if (process.platform !== "win32" && mode & 0o077) throw new RemotesFilePermissionError(path, mode);
 
 	const parsed = JSON.parse(await readFile(path, "utf8")) as { remotes?: RemoteEntry[] };
-	return parsed.remotes ?? [];
+	// NNTin fork: a saved Authentik refresh token is encrypted on disk.
+	return (parsed.remotes ?? []).map(openRefreshToken);
 }
 
 // Write beside the existing file so interruption never truncates the only
@@ -56,7 +58,7 @@ async function writeRemotes(path: string, remotes: RemoteEntry[]): Promise<void>
 	const temporary = `${path}.${randomUUID()}.tmp`;
 	let renamed = false;
 	try {
-		await writeFile(temporary, `${JSON.stringify({ remotes }, null, 2)}\n`, {
+		await writeFile(temporary, `${JSON.stringify({ remotes: remotes.map(sealRefreshToken) }, null, 2)}\n`, {
 			encoding: "utf8",
 			mode: 0o600,
 			flag: "wx",

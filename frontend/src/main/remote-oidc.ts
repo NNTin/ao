@@ -13,7 +13,14 @@ import type { AddressInfo } from "node:net";
 export type OidcHostAuth = { type: "oidc"; issuer: string; clientId: string };
 
 /** What a saved host keeps: where to sign in, and the long-lived credential. */
-export type OidcCredential = { issuer: string; clientId: string; refreshToken: string };
+export type OidcCredential = {
+	issuer: string;
+	clientId: string;
+	/** Decrypted in memory; encrypted in remotes.json when the OS keychain is available (remote-oidc-seal.ts). */
+	refreshToken: string;
+	/** An encrypted refresh token this launch could not decrypt, kept so a write does not lose it. */
+	sealedRefreshToken?: string;
+};
 
 type TokenSet = { accessToken: string; expiresAt: number; refreshToken?: string };
 
@@ -196,6 +203,8 @@ export class RemoteTokenManager {
 		const pending = this.refreshing.get(url);
 		if (pending) return pending;
 		const run = (async () => {
+			// Encrypted by another keychain, so there is nothing to send the provider.
+			if (!credential.refreshToken) throw new OidcSignInError("the saved sign-in cannot be read on this computer; sign in again");
 			let endpoints = this.endpoints.get(credential.issuer);
 			if (!endpoints) {
 				endpoints = discover(credential.issuer, this.fetchImpl);

@@ -238,6 +238,7 @@ import { buildLinuxAppMenuTemplate, buildMacAppMenuTemplate, buildWindowsAppMenu
 import { ancestorRepositorySetupWarning, resolveCheckedOutBranch, scanImportFolder } from "./main/import-folder-scan";
 import { parseOpenFolderPathArg } from "./main/open-folder-arg";
 import { configureRemoteTokens } from "./main/remote-credentials";
+import { protectRefreshTokens } from "./main/remote-oidc-keychain";
 import { LOCAL_REMOTE_ACCOUNT } from "./shared/remote-account";
 import { registerRemotesIpc, remotesFilePath } from "./main/remotes-main";
 import { updateRemote } from "./main/remotes-store";
@@ -3153,6 +3154,8 @@ const remoteRegistry = new RemoteRegistry((entry) => {
 // NNTin fork: remote hosts sign in with Authentik, so they don't need an AO
 // Cloud account. Without one, hosts belong to the local pseudo-account.
 configureRemoteTokens(async (url, oidc) => { await updateRemote(remotesFilePath(), url, { oidc }); });
+// The refresh tokens in remotes.json are encrypted with the OS keychain.
+protectRefreshTokens(remotesFilePath());
 registerRemotesIpc(ipcMain, {
 	file: remotesFilePath(),
 	registry: remoteRegistry,
