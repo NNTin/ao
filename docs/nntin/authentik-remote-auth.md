@@ -106,8 +106,11 @@ Implemented in `backend/internal/oidcauth` (verifier) and the remote listener
 
 - "Add host" accepts `https://ao.nntin.xyz`. If the identity probe advertises OIDC, the
   app runs authorization code + PKCE in the system browser with a loopback redirect.
-- The refresh token is stored with Electron `safeStorage` (under `~/.ao`). The
-  access token stays in main-process memory only.
+- The refresh token is saved in `~/.ao/remotes.json`, encrypted with the OS keychain
+  through Electron `safeStorage` (Windows data protection, the macOS Keychain, a Linux
+  secret service). Without a keychain it stays in plaintext in that file (mode 0600).
+  A token another computer or user account encrypted cannot be read; the app then asks
+  for a new sign-in. The access token stays in main-process memory only.
 - `remote-proxy.ts` and `remote-request.ts` take the Bearer value from a token provider
   (refreshing when close to expiry, or on a 401) instead of `entry.password`.
 - Built from this fork for the owner's OS; unsigned builds are fine for personal use.
@@ -131,9 +134,13 @@ Implemented in `backend/internal/oidcauth` (verifier) and the remote listener
 
 ## Upstream merges
 
-- Changes stay small and isolated: a new package `backend/internal/httpd/oidcauth`, a
-  token provider module in each client, and a few call-site changes. Upstream releases
-  are merged from the `upstream` remote (`git fetch upstream --tags && git merge vX.Y.Z`).
+- Changes stay small and isolated: a new package `backend/internal/oidcauth`, a
+  token provider module in each client, and a few call-site changes.
+- Upstream releases are merged by hand, one stable release tag at a time. The
+  procedure, the list of every fork change and what earlier merges learned are in the
+  `nntin-upstream-merge` skill (`.agents/skills/nntin-upstream-merge/SKILL.md`).
+- The fork's own tests decide whether a merge kept its behaviour:
+  [testing.md](testing.md).
 - The fork pins the upstream release it is based on. Rebuilding the `ao` image builds
   the daemon from this repo instead of downloading the release AppImage.
 

@@ -1,0 +1,6 @@
+# NNTin fork: upstream's root .gitignore ignores every skill it does not list
+# by name. This file re-includes the fork's skill from here, so upstream's file
+# stays untouched and never conflicts in a merge.
+!.gitignore
+!nntin-upstream-merge/
+!nntin-upstream-merge/**
