@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { OidcSignInError, parseIdentityAuth, RemoteTokenManager, signIn, type OidcCredential } from "./remote-oidc";
+import { OidcSignInError, parseIdentityAuth, RemoteTokenManager, signIn, type OidcCredential } from "../main/remote-oidc";
+
+// NNTin fork: the OIDC sign-in and the access-token manager (main/remote-oidc.ts).
 
 const ISSUER = "https://auth.example/application/o/ao-remote/";
 
