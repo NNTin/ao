@@ -11,7 +11,6 @@ package oidcauth
 import (
 	"context"
 	"crypto"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rsa"
@@ -319,7 +318,7 @@ func (v *Verifier) key(ctx context.Context, set *keySet, kid string) (crypto.Pub
 	if set.keys == nil || now.Sub(set.lastAttempt) >= minRefetchInterval {
 		set.lastAttempt = now
 		if err := v.fetchKeys(ctx, set); err != nil && set.keys == nil {
-			return nil, fmt.Errorf("%w: %v", ErrNoKeysFetched, err)
+			return nil, fmt.Errorf("%w: %w", ErrNoKeysFetched, err)
 		}
 	}
 	if k, ok := set.keys[kid]; ok {
@@ -375,7 +374,7 @@ func (v *Verifier) fetchKeys(ctx context.Context, set *keySet) error {
 }
 
 func (v *Verifier) getJSON(ctx context.Context, url string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
 	if err != nil {
 		return err
 	}
@@ -384,7 +383,7 @@ func (v *Verifier) getJSON(ctx context.Context, url string, out any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: %s", url, resp.Status)
 	}
@@ -433,11 +432,13 @@ func (k jwk) publicKey() (crypto.PublicKey, error) {
 		if len(x) != 32 || len(y) != 32 {
 			return nil, errors.New("invalid P-256 coordinates")
 		}
-		// crypto/ecdh rejects points that are not on the curve.
-		if _, err := ecdh.P256().NewPublicKey(append(append([]byte{4}, x...), y...)); err != nil {
+		// The uncompressed form is 0x04 || X || Y. Parsing rejects a point that
+		// is not on the curve.
+		pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append(append([]byte{4}, x...), y...))
+		if err != nil {
 			return nil, err
 		}
-		return &ecdsa.PublicKey{Curve: elliptic.P256(), X: new(big.Int).SetBytes(x), Y: new(big.Int).SetBytes(y)}, nil
+		return pub, nil
 	}
 	return nil, errors.New("unsupported key type")
 }
