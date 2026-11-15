@@ -9,6 +9,7 @@ true. Each entry in "Known moves" carries the release it was seen in.
 
 - [By kind of file](#by-kind-of-file)
 - [Audit: breakage without a conflict](#audit-breakage-without-a-conflict)
+- [Failures that are not the fork](#failures-that-are-not-the-fork)
 - [Known moves](#known-moves)
 - [Owner decisions](#owner-decisions)
 
@@ -108,6 +109,19 @@ list after each merge.
 Then run the fork suites. A failing behaviour test means fork behaviour
 changed. A failing wiring guard means its hunk was dropped or moved: restore
 the behaviour first, then update the pattern.
+
+## Failures that are not the fork
+
+Before blaming a merge for a failing upstream test, check this list. To test a
+new suspect, put upstream's version of the file under test in place
+(`git show <base tag>:<path>`), run the test, and restore the file: a test that
+fails the same way without fork code is an environment problem.
+
+| Test | Where | Cause |
+| --- | --- | --- |
+| **Go** workflow › `lint` | GitHub, when the `golangci-lint` cache is cold (first run in the repository, or after the cache was evicted) | The log says `0 issues.` and then `Timeout exceeded`: the linter needs longer than the 5 minutes `backend/.golangci.yml` allows without a cache. The run saves the cache, so re-run the job (`gh run rerun <run id> --failed`). A real finding is listed with a file and line. |
+| `src/main/remote-proxy.test.ts` › "startRemoteProxy over HTTP/2" › "verifies the host once per upstream session, before the credential" | Node 22 on the NUC | A hook times out after 10 s, also with upstream's unmodified `remote-proxy.ts` (checked on `v0.14.10`). CI runs the desktop tests on Node 24. |
+| Any run of all of `frontend/src/main` | A machine where the Electron binary never downloaded (`node_modules/electron/dist` missing) | A test starts `electron/install.js`, and the download can stall for good. It held the shared heavy-job slot for 22 minutes on 2026-11-15. Run named test files, with `ELECTRON_SKIP_BINARY_DOWNLOAD=1` and a `timeout`. |
 
 ## Known moves
 

@@ -52,3 +52,10 @@ a later date; this entry records the starting point.
 - **Changes to this skill:** the skill was created with this entry. The scripts
   were run against a scratch clone with `v0.15.1` fetched; steps 5 to 10 of
   SKILL.md have never been executed and are the most likely to need correction.
+  The first correction came the same day. Step 8 said to run all of
+  `frontend/src/main`; doing that hung in an Electron download and held the
+  NUC's shared job slot for 22 minutes. Step 8 now names the test files and
+  sets a time limit, `run-fork-tests.sh` limits each suite, the ground rules
+  ask for a time limit on every local run, and the playbook gained "Failures
+  that are not the fork", which also covers the Go lint job timing out on a
+  cold cache in this repository's first CI run.

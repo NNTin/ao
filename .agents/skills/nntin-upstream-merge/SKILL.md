@@ -26,8 +26,11 @@ Design of the fork: `docs/nntin/authentik-remote-auth.md`. Its tests:
 - **Never weaken a fork test to get a green run.** The suites are the only
   proof that the fork still does what it exists for. If you think a test is
   wrong, say why and ask.
-- **On the NUC, one heavy command at a time.** Builds, installs and test suites
-  share one slot through `ao-heavy`; `scripts/run-fork-tests.sh` already uses it.
+- **On the NUC, one heavy command at a time, each with a time limit.** Builds,
+  installs and test suites share one slot through `ao-heavy`;
+  `scripts/run-fork-tests.sh` already uses it. A command that hangs keeps the
+  slot and blocks every other project, so run local test commands under
+  `timeout`, and look at the process tree when one overruns instead of waiting.
 
 ## Before you start
 
@@ -102,13 +105,23 @@ The scripts are in `.agents/skills/nntin-upstream-merge/scripts/`, written
    npm run api                                   # openapi.yaml and schema.ts
    scripts/run-fork-tests.sh                     # all three suites, not --short
    (cd backend && go test -count=1 ./internal/httpd/... ./internal/mobilebridge/... ./internal/oidcauth/...)
-   (cd frontend && npx vitest run src/main src/renderer/components/settings src/renderer/hooks)
-   (cd packages/mobile && npx vitest run lib)
+   (cd frontend && ELECTRON_SKIP_BINARY_DOWNLOAD=1 timeout 900 npx vitest run \
+     src/main/remotes-store.test.ts src/main/remotes-main.test.ts src/main/remotes-ipc.test.ts \
+     src/main/remote-registry.test.ts src/main/remote-request.test.ts src/main/remote-proxy.test.ts \
+     src/renderer/components/settings/RemoteHostsSettings.test.tsx src/renderer/hooks/useRemoteHosts.test.tsx)
+   (cd packages/mobile && timeout 900 npx vitest run lib)
    ```
 
    A failing behaviour test means the fork's behaviour changed. A failing
    wiring guard means its hunk was dropped or moved: restore the behaviour,
-   then update the pattern. Then run upstream's full suites, or let CI do it.
+   then update the pattern.
+
+   Name the desktop test files, as above, and extend the list when a merge
+   moves the remote-host code. Do not run all of `src/main` locally: some tests
+   there need the Electron binary, and on a machine where it never downloaded
+   the run hangs in `node_modules/electron/install.js`. Leave upstream's full
+   suites to CI. `references/conflict-playbook.md` lists tests and CI jobs known
+   to fail for reasons that are not the fork.
 
 9. **Bring the fork's documents up to date.** Update the inventory rows and its
    "Last checked against" line, the release named in

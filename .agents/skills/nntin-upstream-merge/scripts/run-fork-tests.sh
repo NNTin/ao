@@ -32,13 +32,24 @@ go_test() {
 	fi
 }
 
+# A suite that hangs would keep the shared slot, so each one has a time limit.
+# The fork's tests never need the Electron binary; do not let a run fetch it.
+limited() {
+	if command -v timeout >/dev/null 2>&1; then
+		timeout 1200 "$@"
+	else
+		"$@"
+	fi
+}
+export ELECTRON_SKIP_BINARY_DOWNLOAD=1
+
 failed=()
 for suite in "${suites[@]}"; do
 	printf '\n== %s\n' "$suite"
 	case "$suite" in
-		backend) (cd backend && go_test -race -count=1 $short ./nntin/...) || failed+=("$suite") ;;
-		desktop) (cd frontend && npx vitest run src/nntin) || failed+=("$suite") ;;
-		mobile) (cd packages/mobile && npx vitest run nntin) || failed+=("$suite") ;;
+		backend) (cd backend && go_test -race -count=1 -timeout=10m $short ./nntin/...) || failed+=("$suite") ;;
+		desktop) (cd frontend && limited npx vitest run src/nntin) || failed+=("$suite") ;;
+		mobile) (cd packages/mobile && limited npx vitest run nntin) || failed+=("$suite") ;;
 	esac
 done
 
