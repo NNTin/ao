@@ -24,13 +24,8 @@ done
 
 # On the NUC every heavy command shares one slot and two workers (ao-heavy).
 # The npm and npx launchers there queue themselves; go does not.
-go_test() {
-	if command -v ao-heavy >/dev/null 2>&1; then
-		ao-heavy go test -p 2 "$@"
-	else
-		go test "$@"
-	fi
-}
+ensure_go
+go_test() { heavy_go test "$@"; }
 
 # A suite that hangs would keep the shared slot, so each one has a time limit.
 # The fork's tests never need the Electron binary; do not let a run fetch it.

@@ -34,6 +34,37 @@ if [ -s "$tmp/overlap" ]; then
 	printf '\n'
 fi
 
+# What upstream did to the files the fork edits (inventory rows of kind "edit"):
+# the commits to read before resolving, and files it moved or deleted, whose
+# fork hunks must move with them.
+inventory="$(dirname "$0")/../references/fork-inventory.md"
+sed -n 's/^| `\([^`]*\)` | edit |.*/\1/p' "$inventory" > "$tmp/edited"
+if [ -s "$tmp/edited" ]; then
+	mapfile -t edited < "$tmp/edited"
+	git log --oneline --no-merges "$base".."$target" -- "${edited[@]}" > "$tmp/commits"
+	# main.ts, daemon.go and the locales change in nearly every commit; list the
+	# ones about what the fork changes. Read their pull requests before resolving.
+	grep -iE 'remote|auth|pair|device|token|identity|password|credential|sign.?in|lockout|connect|tunnel|oidc' "$tmp/commits" > "$tmp/relevant" || true
+	printf 'Upstream commits touching fork-edited files: %s, of which about remote access or sign-in: %s\n' \
+		"$(wc -l < "$tmp/commits" | tr -d ' ')" "$(wc -l < "$tmp/relevant" | tr -d ' ')"
+	sed 's/^/  /' "$tmp/relevant"
+	git diff --name-status -M "$base" "$target" -- "${edited[@]}" | grep -E '^(D|R)' > "$tmp/moved" || true
+	if [ -s "$tmp/moved" ]; then
+		printf 'Fork-edited files upstream deleted or renamed (move the hunks, update the inventory):\n'
+		sed 's/^/  /' "$tmp/moved"
+	fi
+	printf '\n'
+fi
+
+# A locale upstream adds merges cleanly but lacks the fork's key.
+comm -13 <(git ls-tree --name-only "$base" frontend/src/renderer/i18n/ | sort) \
+	<(git ls-tree --name-only "$target" frontend/src/renderer/i18n/ | sort) | grep '\.json$' > "$tmp/locales" || true
+if [ -s "$tmp/locales" ]; then
+	printf 'New locale files (add remote.authentikHint by hand):\n'
+	sed 's/^/  /' "$tmp/locales"
+	printf '\n'
+fi
+
 # `git merge-tree -h` exits non-zero by design, so read its text, not its status.
 case "$(git merge-tree -h 2>&1 || true)" in
 	*--write-tree*) ;;

@@ -75,6 +75,15 @@ pull request, as asked.
   built. Inventory: rows for the new and moved hunks, "Last checked against"
   v0.15.8. New wiring guards: the time-zone middleware's `CredentialOIDC` and
   both connect forms' Authentik placeholder.
+  Follow-up the same day, at the owner's request to make the next update easy:
+  `scripts/setup.sh` (toolchain check and `npm ci` in four places) and
+  `scripts/verify-merge.sh` (steps 6 and 8 in one run, with a summary that
+  marks known non-fork failures) replace the hand-typed command blocks;
+  `fork-overlap.sh` now lists upstream commits about remote access that touch
+  fork-edited files, fork-edited files upstream moved, and new locales;
+  `lib.sh` fetches upstream's release tags, because the fork's remote carries
+  only `v0.14.10` and a fresh clone would otherwise take that as the base.
+  SKILL.md gained a short command sequence for a routine release.
 
 ## 2026-11-15 — v0.14.10 → v0.15.1 — forecast only
 

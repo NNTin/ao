@@ -20,10 +20,22 @@ upstream_source() {
 	fi
 }
 
-# The upstream release the fork is based on: the newest stable tag that HEAD contains.
+# Upstream's release tags. The fork's remote does not carry them (it had only
+# v0.14.10 after the v0.15.8 merge), and without them `git describe` silently
+# finds an older release. Fetched once per script run.
+fetched_upstream_tags=""
+fetch_upstream_tags() {
+	[ -n "$fetched_upstream_tags" ] && return 0
+	git fetch --quiet --no-tags "$(upstream_source)" '+refs/tags/v*:refs/tags/v*' ||
+		die "Could not fetch release tags from $(upstream_source). Set AO_UPSTREAM to a local upstream clone."
+	fetched_upstream_tags=1
+}
+
+# The upstream release the fork is based on: the newest stable tag that the ref contains.
 base_tag() {
+	fetch_upstream_tags
 	git describe --tags --match 'v[0-9]*' --exclude '*-*' --abbrev=0 "${1:-HEAD}" 2>/dev/null ||
-		die "No upstream release tag (vX.Y.Z) is an ancestor of ${1:-HEAD}. Fetch upstream's tags first."
+		die "No upstream release tag (vX.Y.Z) is an ancestor of ${1:-HEAD}."
 }
 
 # Makes a ref available locally, fetching a release tag from upstream when needed.
@@ -46,4 +58,28 @@ classify() {
 		*_test.go | *.test.ts | *.test.tsx | *.test.mjs) printf 'upstream-test' ;;
 		*) printf 'source' ;;
 	esac
+}
+
+# Puts Go on PATH: the one on PATH, else a user install under ~/.local/share
+# (where the NUC has it; it has no system Go). scripts/setup.sh says how to
+# install one.
+ensure_go() {
+	command -v go >/dev/null 2>&1 && return 0
+	local candidate found=""
+	for candidate in "$HOME"/.local/share/go*/go/bin; do
+		[ -x "$candidate/go" ] && found="$candidate"
+	done
+	[ -n "$found" ] || die "Go not found. Run scripts/setup.sh --check for install steps."
+	export PATH="$found:$PATH"
+}
+
+# Runs Go through the NUC's shared heavy-job slot with two workers, when there is one.
+heavy_go() {
+	local sub="$1"
+	shift
+	if command -v ao-heavy >/dev/null 2>&1; then
+		ao-heavy go "$sub" -p 2 "$@"
+	else
+		go "$sub" "$@"
+	fi
 }

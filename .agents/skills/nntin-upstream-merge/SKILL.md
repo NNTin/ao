@@ -39,16 +39,25 @@ Read the last two entries of `references/merge-log.md` and all of
 searches catch silent breakage, and what the owner has decided or still has to
 decide.
 
-Set up the machine once per workspace, before step 2:
+Set up the machine with `scripts/setup.sh` (`--check` only reports). It finds
+Go, or prints how to install the version `backend/go.mod` names (the NUC has no
+system Go; a user install under `~/.local/share/go<version>` works and the
+scripts find it), and runs `npm ci` in the root, `frontend/`,
+`packages/product-ui/` and `packages/mobile/`. Run it again after the merge:
+upstream's lockfiles change.
 
-- **Go** at the version in `backend/go.mod`. The NUC has none system-wide; the
-  official build from `go.dev/dl` (checksum verified) unpacked into
-  `~/.local/share/go<version>` works. Put its `bin` on `PATH` for every Go
-  command; newer upstream `go.mod` toolchain pins download by themselves.
-- **`npm ci`** in the repository root (for `npm run api`), `frontend/`,
-  `packages/product-ui/` and `packages/mobile/`, with
-  `ELECTRON_SKIP_BINARY_DOWNLOAD=1`. Run it again after the merge: upstream's
-  lockfiles change.
+A routine release, where the forecast shows no new kind of change, is:
+
+```bash
+export AO_UPSTREAM=<local upstream clone>            # optional, saves the download
+scripts/setup.sh && scripts/fork-status.sh           # steps 1-2 start
+scripts/check-inventory.sh && scripts/verify-merge.sh --fast
+scripts/fork-overlap.sh <tag>                        # step 3: report it
+git switch -c nntin/merge-<tag> && git merge --no-ff --no-commit <tag>
+# resolve (step 5), audit (step 7), then:
+scripts/setup.sh && scripts/verify-merge.sh          # steps 6 and 8
+scripts/check-inventory.sh                           # after step 9
+```
 
 Keep a scratch notes file for this merge outside the repository. Write down
 every surprise as it happens: a step here that was wrong or missing, a conflict
@@ -58,28 +67,28 @@ written from those notes, and they are much easier to take than to reconstruct.
 ## Steps
 
 The scripts are in `.agents/skills/nntin-upstream-merge/scripts/`, written
-`scripts/` below. Run them from anywhere inside the repository. Set
-`AO_UPSTREAM` to a local upstream clone to fetch without downloading.
+`scripts/` below. Run them from anywhere inside the repository. They fetch
+upstream's release tags themselves: the fork's remote carries none past the
+first, and without them a fresh clone finds the wrong base. Set `AO_UPSTREAM`
+to a local upstream clone to fetch without downloading.
 
 1. **See where the fork stands.** `scripts/fork-status.sh` prints the release
    the fork is based on, its own commits, and the newest stable release. That
    release is the target unless the user named another.
 
 2. **Check the starting point.** Run `scripts/check-inventory.sh` and
-   `scripts/run-fork-tests.sh`. Both must pass before the merge. Otherwise you
+   `scripts/verify-merge.sh --fast` (compile, type checks, the three fork
+   suites). Both must pass before the merge. Otherwise you
    cannot tell damage the merge did from damage that was already there. Fix or
    report what fails first.
 
 3. **Forecast.** `scripts/fork-overlap.sh <tag>` lists the files both sides
-   changed and computes the merge in memory, without touching the working tree.
-   Then read what upstream changed in the fork's area:
-
-   ```bash
-   gh release view <tag> --repo OrchestratorInc/agent-orchestrator
-   # In the upstream clone: the fork only has the tags the scripts fetched.
-   git -C "$AO_UPSTREAM" log --oneline <base>..<tag> -- backend/internal/httpd \
-     backend/internal/mobilebridge 'frontend/src/main/remote*' packages/mobile/lib
-   ```
+   changed, the upstream commits about remote access or sign-in that touch
+   fork-edited files, fork-edited files upstream moved or deleted, new locale
+   files, and the conflicts of a merge computed in memory, without touching the
+   working tree. Read the pull requests of the listed commits that change how a
+   host authenticates or pairs (`gh pr view <n> --repo OrchestratorInc/agent-orchestrator`),
+   and skim `gh release view <tag> --repo OrchestratorInc/agent-orchestrator`.
 
    Tell the user the size (files, hunks), the hard parts, and anything under
    "Owner decisions" in the playbook that this release brings into play: an
@@ -100,43 +109,34 @@ The scripts are in `.agents/skills/nntin-upstream-merge/scripts/`, written
    says what must be true afterwards; the conflict only shows what the lines
    used to look like. Start from upstream's side and add the fork's behaviour.
 
-6. **Make it compile.** The type checkers find most of what Git missed.
-
-   ```bash
-   (cd backend && go build ./... && go vet ./nntin/... ./internal/oidcauth/... ./internal/httpd/...)
-   (cd frontend && npm ci && npm run typecheck)       # also: npm ci in the root and packages/product-ui
-   (cd packages/mobile && npm ci && npm run typecheck)
-   ```
+6. **Make it compile.** `scripts/setup.sh`, then `scripts/verify-merge.sh
+   --fast`: Go build, vet and gofmt, both type checks, and the fork suites. The
+   type checkers find most of what Git missed.
 
 7. **Audit for breakage without a conflict.** Run the searches in the
    playbook's audit section and read every hit that is new in this release.
 
-8. **Regenerate, then test, narrow to wide.**
-
-   ```bash
-   npm run api                                   # openapi.yaml and schema.ts
-   scripts/run-fork-tests.sh                     # all three suites, not --short
-   # Unset the fork's daemon variables: with them, upstream's identity test sees `auth`.
-   (cd backend && env -u AO_REMOTE_AUTH -u AO_OIDC_ISSUER -u AO_OIDC_AUDIENCES -u AO_OIDC_CLIENT_ID \
-     -u AO_OIDC_REQUIRED_GROUP -u AO_TRUSTED_PROXIES \
-     ao-heavy go test -p 2 -count=1 ./internal/httpd/... ./internal/mobilebridge/... ./internal/oidcauth/...)
-   (cd frontend && ELECTRON_SKIP_BINARY_DOWNLOAD=1 timeout 900 npx vitest run \
-     src/main/remotes-store.test.ts src/main/remotes-main.test.ts src/main/remotes-ipc.test.ts \
-     src/main/remote-registry.test.ts src/main/remote-request.test.ts src/main/remote-proxy.test.ts \
-     src/renderer/components/settings/RemoteHostsSettings.test.tsx src/renderer/hooks/useRemoteHosts.test.tsx)
-   (cd packages/mobile && timeout 900 npx vitest run lib)   # all of it: new upstream tests may need an oidc mock
-   ```
+8. **Regenerate, then test, narrow to wide.** `scripts/verify-merge.sh`
+   runs, in order and each under a time limit: the step 6 checks, the fork
+   suites, `npm run api` with a check that the generated files differ from the
+   release only by the fork's added identity `auth` field, upstream's Go tests
+   for `httpd`, `mobilebridge` and `oidcauth` (with the fork's `AO_OIDC_*`
+   variables unset, which otherwise fail upstream's identity test), the named
+   desktop test files, and all of mobile `lib`. It ends with a PASS/FAIL line
+   per step and the log of each failure, and marks the known Node 22
+   remote-proxy timeout as not the fork. Stage the generated files if it says
+   they changed.
 
    A failing behaviour test means the fork's behaviour changed. A failing
    wiring guard means its hunk was dropped or moved: restore the behaviour,
    then update the pattern.
 
-   Name the desktop test files, as above, and extend the list when a merge
-   moves the remote-host code. Do not run all of `src/main` locally: some tests
-   there need the Electron binary, and on a machine where it never downloaded
-   the run hangs in `node_modules/electron/install.js`. Leave upstream's full
-   suites to CI. `references/conflict-playbook.md` lists tests and CI jobs known
-   to fail for reasons that are not the fork.
+   The desktop files are named in the script (`DESKTOP_TESTS`); extend the list
+   when a merge moves the remote-host code. Do not run all of `src/main`
+   locally: some tests there need the Electron binary, and on a machine where
+   it never downloaded the run hangs in `node_modules/electron/install.js`.
+   Leave upstream's full suites to CI. `references/conflict-playbook.md` lists
+   tests and CI jobs known to fail for reasons that are not the fork.
 
 9. **Bring the fork's documents up to date.** Update the inventory rows and its
    "Last checked against" line, the release named in
@@ -144,9 +144,13 @@ The scripts are in `.agents/skills/nntin-upstream-merge/scripts/`, written
    `docs/nntin/testing.md`. `scripts/check-inventory.sh` must pass again; during
    an uncommitted merge it compares against the release being merged.
 
-10. **Commit.** One merge commit, message `chore(nntin): merge upstream <tag>`.
-    If the user asked for it, push the branch and open a pull request. The
-    check to watch is **NNTin fork tests** from `.github/workflows/nntin-fork.yml`.
+10. **Commit.** One merge commit, message `chore(nntin): merge upstream <tag>`;
+    the step 12 edits may follow as a second commit on the branch. If the user
+    asked for it, push the branch and open a pull request, or, if the owner
+    says so, push straight to `main` after checking that it is a fast-forward
+    (`git fetch origin && git merge-base --is-ancestor origin/main HEAD`). The
+    check to watch is **NNTin fork tests** from `.github/workflows/nntin-fork.yml`
+    (`gh run list --repo NNTin/ao --branch main --limit 3`).
 
 11. **After `main` has the merge, rebuild what runs**, daemon and apps
     together, because the apps refuse a host with a different API version:
