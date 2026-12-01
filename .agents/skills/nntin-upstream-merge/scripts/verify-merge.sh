@@ -28,9 +28,14 @@ DESKTOP_TESTS=(
 	src/renderer/components/settings/RemoteHostsSettings.test.tsx src/renderer/hooks/useRemoteHosts.test.tsx
 )
 
-# Failures that are not the fork (references/conflict-playbook.md). Matched
-# against a failed step's log, so the summary can say so.
-KNOWN_NOT_FORK='verifies the host once per upstream session, before the credential'
+# Failures that are not the fork (references/conflict-playbook.md), by test
+# name. A failed step whose failing tests all match one is reported as such.
+KNOWN_NOT_FORK=(
+	'verifies the host once per upstream session, before the credential' # remote-proxy, Node 22
+	'renders custom Windows controls and dispatches window actions'      # WindowTitlebar, NUC
+	'shows only View and Help in the top menu'                           # WindowTitlebar, NUC
+	'shows shell debugging actions only in development'                  # WindowTitlebar, NUC
+)
 
 logs="$(mktemp -d "${TMPDIR:-/tmp}/nntin-verify.XXXXXX")"
 results=()
@@ -49,8 +54,14 @@ step() {
 		return
 	fi
 	[ "$status" -eq 124 ] && note=" (timed out after ${limit}s)"
-	if grep -qF "$KNOWN_NOT_FORK" "$log" && [ "$(grep -cE '^ +× ' "$log")" -le 1 ]; then
-		note="$note; only the known Node 22 remote-proxy timeout, not the fork (see playbook)"
+	local failing unknown
+	failing="$(grep -E '^ +× ' "$log" || true)"
+	unknown="$failing"
+	for known in "${KNOWN_NOT_FORK[@]}"; do
+		unknown="$(printf '%s\n' "$unknown" | grep -vF "$known" || true)"
+	done
+	if [ -n "$failing" ] && [ -z "$(printf '%s' "$unknown" | tr -d '[:space:]')" ] && [ "$status" -ne 124 ]; then
+		note="$note; only failures known not to be the fork (see playbook)"
 	else
 		failed=1
 	fi
@@ -88,6 +99,12 @@ if [ -z "$fast" ]; then
 		echo "only the fork'"'"'s additions differ from $base"' _ "$base"
 	step "upstream Go tests" 1500 "${no_oidc_env[@]}" bash -c 'cd backend && . ../.agents/skills/nntin-upstream-merge/scripts/lib.sh && heavy_go test -count=1 ./internal/httpd/... ./internal/mobilebridge/... ./internal/oidcauth/...'
 	step "desktop upstream tests" 900 bash -c 'cd frontend && npx vitest run "$@"' _ "${DESKTOP_TESTS[@]}"
+	# Upstream's tests that read source files instead of importing them, the
+	# list its CI always runs. They count or scan fork files too: the
+	# bare-error ratchet failed on main after the v0.15.8 merge, because the
+	# fork's mobile oidc.ts threw plain Errors.
+	mapfile -t always_run < <(grep -vE '^[[:space:]]*(#|$)' frontend/scripts/ci-vitest-always-run.txt)
+	step "upstream source-reading tests" 900 bash -c 'cd frontend && npx vitest run "$@"' _ "${always_run[@]}"
 	# All of lib: a new upstream test can fail at import once it renders a
 	# screen that loads lib/oidc.ts (playbook, "upstream-test").
 	step "mobile upstream tests" 900 bash -c 'cd packages/mobile && npx vitest run lib'

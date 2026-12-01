@@ -100,6 +100,16 @@ git grep -n 'PasswordMatches\|accountHash()\|currentHash()' -- backend/internal/
 A new hit is not always a bug (a password host still sends its password), but
 each one needs a decision. Add a search here when a merge teaches you one.
 
+Upstream also has tests that count or scan every file under `frontend/src` and
+`packages`, the fork's included. They are listed in
+`frontend/scripts/ci-vitest-always-run.txt`, and `scripts/verify-merge.sh`
+runs them. The one that bit (on `main`, after the v0.15.8 merge):
+`src/shared/bare-error-ratchet.test.ts` caps plain `new Error(...)` at a
+baseline that only goes down. Fork code throws `AoError` from
+`packages/shared/telemetry/ao-error.ts` with a stable `UPPER_SNAKE` code (the
+desktop's `OidcSignInError` and the mobile `OIDC_*` codes), never a plain
+`Error`; never raise the baseline.
+
 Hits that are expected, as of `v0.15.8`. Anything else is new; update this
 list after each merge.
 
@@ -134,6 +144,9 @@ fails the same way without fork code is an environment problem.
 | --- | --- | --- |
 | **Go** workflow › `lint` | GitHub, when the `golangci-lint` cache is cold (first run in the repository, or after the cache was evicted) | The log says `0 issues.` and then `Timeout exceeded`: the linter needs longer than the 5 minutes `backend/.golangci.yml` allows without a cache. The run saves the cache, so re-run the job (`gh run rerun <run id> --failed`). A real finding is listed with a file and line. |
 | `src/main/remote-proxy.test.ts` › "startRemoteProxy over HTTP/2" › "verifies the host once per upstream session, before the credential" | Node 22 on the NUC | A hook times out after 10 s, also with upstream's unmodified `remote-proxy.ts` (checked on `v0.14.10` and `v0.15.8`). CI runs the desktop tests on Node 24. |
+| `src/renderer/components/WindowTitlebar.test.tsx` › "renders custom Windows controls…", "shows only View and Help in the top menu", "shows shell debugging actions only in development" | The NUC | Time out or miss a menu item, also on pure upstream `v0.15.8` (checked in a worktree of the tag). The fork does not touch the title bar. |
+| **CI** workflow › `go / storage-race` | GitHub | `internal/storage/sqlite` hits the 10-minute test limit under the race detector (`TestTimestampCloseProducesStandaloneDatabase`). The fork does not touch storage, and upstream's own `main` failed 3 of its last 10 CI runs on 2026-12-01. Re-run the job. |
+| **Deploy docs to GitHub Pages** | GitHub, on the fork | Pages is not enabled on `NNTin/ao`, so `configure-pages` cannot create the site. Turn Pages on or disable the workflow in the fork's settings; it says nothing about the merge. |
 | `internal/httpd/controllers` › `TestGetIdentityExposesNothingBeyondIDAndVersion` | A shell with the fork's `AO_REMOTE_AUTH`/`AO_OIDC_*` variables set (the NUC's) | The router advertises the sign-in from the environment, so the probe carries `auth`. Run upstream's Go tests with `env -u AO_REMOTE_AUTH -u AO_OIDC_ISSUER -u AO_OIDC_AUDIENCES -u AO_OIDC_CLIENT_ID -u AO_OIDC_REQUIRED_GROUP -u AO_TRUSTED_PROXIES`; it passes. |
 | Any run of all of `frontend/src/main` | A machine where the Electron binary never downloaded (`node_modules/electron/dist` missing) | A test starts `electron/install.js`, and the download can stall for good. It held the shared heavy-job slot for 22 minutes on 2026-11-15. Run named test files, with `ELECTRON_SKIP_BINARY_DOWNLOAD=1` and a `timeout`. |
 

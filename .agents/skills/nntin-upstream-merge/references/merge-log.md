@@ -84,6 +84,13 @@ pull request, as asked.
   `lib.sh` fetches upstream's release tags, because the fork's remote carries
   only `v0.14.10` and a fresh clone would otherwise take that as the base.
   SKILL.md gained a short command sequence for a routine release.
+  Pushed to `main` (owner's request). CI there: **NNTin fork** passed, but
+  upstream's `bare-error-ratchet` failed (926 plain `Error`s against a
+  baseline of 917, all 9 from the fork's mobile `oidc.ts`), which no local
+  step had run. Fixed by `AoError` with `OIDC_*` codes, and
+  `verify-merge.sh` now runs upstream's source-reading test list. Also not the
+  fork: `go / storage-race` timed out in untouched storage code, and the docs
+  Pages deploy has no Pages site on the fork.
 
 ## 2026-11-15 — v0.14.10 → v0.15.1 — forecast only
 

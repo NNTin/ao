@@ -7,6 +7,7 @@
 // Per machine (keyed by its stable host id) the refresh token lives in the
 // device keystore; access tokens live in memory and are renewed ahead of expiry.
 import * as SecureStore from "expo-secure-store";
+import { AoError } from "../../shared/telemetry/ao-error";
 import type { OidcHostAuth } from "./oidcIdentity";
 import { accessTokenEntry, markSignedIn, setAccessToken } from "./oidcState";
 
@@ -56,11 +57,11 @@ function discover(issuer: string): Promise<Endpoints> {
 	if (!pending) {
 		pending = (async () => {
 			const response = await fetch(`${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`);
-			if (!response.ok) throw new Error(`Sign-in provider discovery failed (${response.status}).`);
+			if (!response.ok) throw new AoError("OIDC_DISCOVERY_FAILED", `Sign-in provider discovery failed (${response.status}).`);
 			const body = (await response.json()) as { issuer?: string; authorization_endpoint?: string; token_endpoint?: string };
-			if (body.issuer !== issuer) throw new Error("Sign-in provider does not match the machine.");
+			if (body.issuer !== issuer) throw new AoError("OIDC_ISSUER_MISMATCH", "Sign-in provider does not match the machine.");
 			if (!body.authorization_endpoint?.startsWith("https://") || !body.token_endpoint?.startsWith("https://")) {
-				throw new Error("Sign-in provider endpoints must use HTTPS.");
+				throw new AoError("OIDC_INSECURE_ENDPOINT", "Sign-in provider endpoints must use HTTPS.");
 			}
 			return { authorization: body.authorization_endpoint, token: body.token_endpoint };
 		})();
@@ -78,7 +79,7 @@ async function tokenRequest(endpoint: string, form: Record<string, string>) {
 	});
 	const body = (await response.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
 	if (!response.ok || !body.access_token) {
-		throw new Error(body.error === "invalid_grant" ? "Your sign-in has expired. Sign in again." : "Sign-in failed. Try again.");
+		throw new AoError(body.error === "invalid_grant" ? "OIDC_SIGN_IN_EXPIRED" : "OIDC_TOKEN_REQUEST_FAILED", body.error === "invalid_grant" ? "Your sign-in has expired. Sign in again." : "Sign-in failed. Try again.");
 	}
 	return { accessToken: body.access_token, refreshToken: body.refresh_token, expiresAt: Date.now() + Math.max(60, body.expires_in ?? 300) * 1000 };
 }
@@ -105,7 +106,7 @@ export function ensureAccessToken(hostId: string): Promise<string> {
 	const pending = refreshing.get(hostId);
 	if (pending) return pending;
 	const credential = credentials.get(hostId);
-	if (!credential) return Promise.reject(new Error("This machine has no sign-in."));
+	if (!credential) return Promise.reject(new AoError("OIDC_NOT_SIGNED_IN", "This machine has no sign-in."));
 	const run = (async () => {
 		const endpoints = await discover(credential.issuer);
 		const next = await tokenRequest(endpoints.token, {
@@ -156,11 +157,11 @@ export async function signInToHost(hostId: string, auth: OidcHostAuth): Promise<
 	if (result.type !== "success") return false;
 	const callback = new URL(result.url);
 	if (`${callback.protocol}//${callback.host}${callback.pathname}` !== OIDC_REDIRECT_URI || callback.searchParams.get("state") !== state) {
-		throw new Error("The sign-in response could not be verified.");
+		throw new AoError("OIDC_STATE_MISMATCH", "The sign-in response could not be verified.");
 	}
-	if (callback.searchParams.has("error")) throw new Error(callback.searchParams.get("error_description") ?? "Sign-in was not completed.");
+	if (callback.searchParams.has("error")) throw new AoError("OIDC_SIGN_IN_REFUSED", callback.searchParams.get("error_description") ?? "Sign-in was not completed.");
 	const code = callback.searchParams.get("code");
-	if (!code) throw new Error("Sign-in did not return a code.");
+	if (!code) throw new AoError("OIDC_NO_CODE", "Sign-in did not return a code.");
 	const tokens = await tokenRequest(endpoints.token, {
 		grant_type: "authorization_code",
 		code,
@@ -168,7 +169,7 @@ export async function signInToHost(hostId: string, auth: OidcHostAuth): Promise<
 		client_id: auth.clientId,
 		code_verifier: verifier,
 	});
-	if (!tokens.refreshToken) throw new Error("The sign-in provider issued no refresh token.");
+	if (!tokens.refreshToken) throw new AoError("OIDC_NO_REFRESH_TOKEN", "The sign-in provider issued no refresh token.");
 	await saveCredential(hostId, { issuer: auth.issuer, clientId: auth.clientId, refreshToken: tokens.refreshToken });
 	setAccessToken(hostId, tokens.accessToken, tokens.expiresAt);
 	void initOidc();
