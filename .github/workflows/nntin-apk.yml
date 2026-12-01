@@ -57,6 +57,9 @@ jobs:
           (umask 077; printf '%s' "$KEYSTORE" | base64 -d > "$keydir/release.keystore"; printf '%s' "$PASSWORD" > "$keydir/password")
           echo "AO_ANDROID_KEY_DIR=$keydir" >> "$GITHUB_ENV"
       - name: Build
+        env:
+          # A hosted runner has 16 GB; run 46655532202 ran out of metaspace with prebuild's defaults.
+          AO_GRADLE_JVMARGS: -Xmx6g -XX:MaxMetaspaceSize=2g
         run: bash packages/mobile/scripts/nntin-build-apk.sh
       - name: Name the release
         id: name
