@@ -31,6 +31,15 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The React Native Android image and Gradle need more disk than a runner
+      # has free (run 46653774454 ran out). The build brings its own Android SDK.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell /usr/local/share/chromium
+          sudo docker image prune --all --force > /dev/null
+          df -h /
       - name: Install the release key
         env:
           KEYSTORE: ${{ secrets.ANDROID_RELEASE_KEYSTORE }}
