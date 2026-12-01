@@ -102,7 +102,10 @@ If the official AO desktop app is installed, quit it first. Both use `%USERPROFI
 Your Authentik account must be in the group `ao-users`.
 
 The app keeps the sign-in: it renews the access token (10 minutes) in the background
-with the refresh token (30 days, renewed on use), stored in `%USERPROFILE%\.ao\remotes.json`.
+with the refresh token (30 days, renewed on use). The refresh token is saved in
+`%USERPROFILE%\.ao\remotes.json`, encrypted with Windows data protection for your
+Windows account. A build from before this encryption saved it in plaintext; the first
+start of a newer build encrypts it.
 
 ## Updating
 
@@ -128,3 +131,4 @@ keeps your settings and saved hosts.
 | Browser shows an Authentik error about the redirect URI | The Authentik provider `ao-remote` must allow `http://127.0.0.1:<port>/callback` (blueprint `40-ao-remote-oidc.yaml` in nntin-labs). |
 | Access denied after signing in | Your Authentik user isn't in `ao-users`. |
 | Host shows *offline* after a long break | The refresh token expired (30 days unused). Edit the host and click **Save host**; the app signs in again. |
+| Host shows *offline* after copying `remotes.json` from another computer or Windows account | The saved sign-in was encrypted for that account and cannot be read here. Edit the host and click **Save host**; the app signs in again. |

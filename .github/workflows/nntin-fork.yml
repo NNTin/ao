@@ -1,0 +1,136 @@
+name: NNTin fork
+
+# The tests for the NNTin fork's own changes: Authentik sign-in for remote
+# hosts, remote hosts without an AO Cloud account, and the fork's app identity.
+# They live in backend/nntin, frontend/src/nntin and packages/mobile/nntin.
+#
+# This is the only workflow that belongs to the fork; every other workflow file
+# comes from upstream and is left as it is, so upstream merges never conflict
+# here. See docs/nntin/testing.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nntin-fork-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: Daemon
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l nntin internal/oidcauth)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./nntin/... ./internal/oidcauth/...
+
+      - name: Test
+        # -count=1: these tests open listeners and wait on timers, so a cached
+        # result proves nothing. Not -short: the expiry sweep test must run.
+        run: go test -race -count=1 -timeout=10m ./nntin/...
+
+  desktop:
+    name: Desktop app
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            packages/product-ui/package-lock.json
+
+      - name: Install frontend dependencies
+        run: |
+          for attempt in 1 2 3; do
+            if npm ci; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "npm ci failed; retrying Electron dependency download ($attempt/3)"
+          done
+
+      - name: Install product UI dependencies
+        run: npm ci
+        working-directory: packages/product-ui
+
+      - name: Typecheck
+        # Vitest strips types without checking them. After an upstream merge a
+        # renamed type in fork code shows up here first.
+        run: npm run typecheck
+
+      - name: Test
+        run: npx vitest run src/nntin
+
+  mobile:
+    name: Mobile app
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: packages/mobile/package-lock.json
+
+      # .npmrc pins legacy-peer-deps for this package; npm ci honors it.
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npx vitest run nntin
+
+  ok:
+    # One check to require on the main branch and to watch on a merge PR.
+    name: NNTin fork tests
+    if: always()
+    needs: [backend, desktop, mobile]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every suite passed
+        run: |
+          test '${{ needs.backend.result }}' = success
+          test '${{ needs.desktop.result }}' = success
+          test '${{ needs.mobile.result }}' = success
