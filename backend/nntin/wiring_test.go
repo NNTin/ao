@@ -84,6 +84,11 @@ func TestDaemonWiringForOIDC(t *testing.T) {
 			`(?m)^    ControllersIdentityAuth:$`,
 			"the API description carries the identity probe's auth field, which the desktop's generated types come from",
 		},
+		{
+			"../internal/httpd/client_time_zone_middleware.go",
+			`(?s)func trustedTimeZoneReporter.*case [^:]*requestscope\.CredentialOIDC[^:]*:\s*(// NNTin fork\s*)?return true`,
+			"a client signed in with Authentik reports its time zone like any other full credential",
+		},
 	} {
 		source, err := os.ReadFile(filepath.FromSlash(guard.file))
 		if err != nil {

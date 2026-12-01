@@ -39,6 +39,17 @@ Read the last two entries of `references/merge-log.md` and all of
 searches catch silent breakage, and what the owner has decided or still has to
 decide.
 
+Set up the machine once per workspace, before step 2:
+
+- **Go** at the version in `backend/go.mod`. The NUC has none system-wide; the
+  official build from `go.dev/dl` (checksum verified) unpacked into
+  `~/.local/share/go<version>` works. Put its `bin` on `PATH` for every Go
+  command; newer upstream `go.mod` toolchain pins download by themselves.
+- **`npm ci`** in the repository root (for `npm run api`), `frontend/`,
+  `packages/product-ui/` and `packages/mobile/`, with
+  `ELECTRON_SKIP_BINARY_DOWNLOAD=1`. Run it again after the merge: upstream's
+  lockfiles change.
+
 Keep a scratch notes file for this merge outside the repository. Write down
 every surprise as it happens: a step here that was wrong or missing, a conflict
 the playbook did not predict, a command that failed, time lost. Step 12 is
@@ -65,8 +76,9 @@ The scripts are in `.agents/skills/nntin-upstream-merge/scripts/`, written
 
    ```bash
    gh release view <tag> --repo OrchestratorInc/agent-orchestrator
-   git log --oneline <base>..<tag> -- backend/internal/httpd backend/internal/mobilebridge \
-     'frontend/src/main/remote*' packages/mobile/lib
+   # In the upstream clone: the fork only has the tags the scripts fetched.
+   git -C "$AO_UPSTREAM" log --oneline <base>..<tag> -- backend/internal/httpd \
+     backend/internal/mobilebridge 'frontend/src/main/remote*' packages/mobile/lib
    ```
 
    Tell the user the size (files, hunks), the hard parts, and anything under
@@ -92,7 +104,7 @@ The scripts are in `.agents/skills/nntin-upstream-merge/scripts/`, written
 
    ```bash
    (cd backend && go build ./... && go vet ./nntin/... ./internal/oidcauth/... ./internal/httpd/...)
-   (cd frontend && npm ci && npm run typecheck)       # also: npm ci in packages/product-ui
+   (cd frontend && npm ci && npm run typecheck)       # also: npm ci in the root and packages/product-ui
    (cd packages/mobile && npm ci && npm run typecheck)
    ```
 
@@ -104,12 +116,15 @@ The scripts are in `.agents/skills/nntin-upstream-merge/scripts/`, written
    ```bash
    npm run api                                   # openapi.yaml and schema.ts
    scripts/run-fork-tests.sh                     # all three suites, not --short
-   (cd backend && go test -count=1 ./internal/httpd/... ./internal/mobilebridge/... ./internal/oidcauth/...)
+   # Unset the fork's daemon variables: with them, upstream's identity test sees `auth`.
+   (cd backend && env -u AO_REMOTE_AUTH -u AO_OIDC_ISSUER -u AO_OIDC_AUDIENCES -u AO_OIDC_CLIENT_ID \
+     -u AO_OIDC_REQUIRED_GROUP -u AO_TRUSTED_PROXIES \
+     ao-heavy go test -p 2 -count=1 ./internal/httpd/... ./internal/mobilebridge/... ./internal/oidcauth/...)
    (cd frontend && ELECTRON_SKIP_BINARY_DOWNLOAD=1 timeout 900 npx vitest run \
      src/main/remotes-store.test.ts src/main/remotes-main.test.ts src/main/remotes-ipc.test.ts \
      src/main/remote-registry.test.ts src/main/remote-request.test.ts src/main/remote-proxy.test.ts \
      src/renderer/components/settings/RemoteHostsSettings.test.tsx src/renderer/hooks/useRemoteHosts.test.tsx)
-   (cd packages/mobile && timeout 900 npx vitest run lib)
+   (cd packages/mobile && timeout 900 npx vitest run lib)   # all of it: new upstream tests may need an oidc mock
    ```
 
    A failing behaviour test means the fork's behaviour changed. A failing
@@ -126,7 +141,8 @@ The scripts are in `.agents/skills/nntin-upstream-merge/scripts/`, written
 9. **Bring the fork's documents up to date.** Update the inventory rows and its
    "Last checked against" line, the release named in
    `docs/nntin/authentik-remote-auth.md`, and the adapted-test table in
-   `docs/nntin/testing.md`. `scripts/check-inventory.sh` must pass again.
+   `docs/nntin/testing.md`. `scripts/check-inventory.sh` must pass again; during
+   an uncommitted merge it compares against the release being merged.
 
 10. **Commit.** One merge commit, message `chore(nntin): merge upstream <tag>`.
     If the user asked for it, push the branch and open a pull request. The

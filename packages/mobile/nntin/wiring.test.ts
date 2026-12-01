@@ -40,6 +40,16 @@ const guards: Guard[] = [
 		why: "connecting with a blank password signs in with Authentik, and the machine is saved under its host id",
 	},
 	{
+		file: "lib/ManualConnectSheet.tsx",
+		has: /placeholder="[^"]*Authentik[^"]*"/,
+		why: "the iOS connect form says a blank password signs in with Authentik",
+	},
+	{
+		file: "lib/ManualConnectSheet.android.tsx",
+		has: /placeholder="[^"]*Authentik[^"]*"/,
+		why: "the Android connect form says a blank password signs in with Authentik",
+	},
+	{
 		file: ".gitignore",
 		has: /^\/build\/$/m,
 		why: "built APKs are never committed",

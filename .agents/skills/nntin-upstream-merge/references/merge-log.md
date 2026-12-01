@@ -20,6 +20,62 @@ the "Changes to this skill" line is what makes the next merge easier.
 - **Changes to this skill:** <every edit made to SKILL.md, the references and the scripts, or "none needed" with a reason.>
 ```
 
+## 2026-12-01 — v0.14.10 → v0.15.8 — merged
+
+Local merge commit on `nntin/merge-v0.15.8` (`015f31784`); not pushed, no
+pull request, as asked.
+
+- **Forecast:** 14 files, 29 hunks (`fork-overlap.sh v0.15.8`); 34 files
+  changed by both sides, 744 upstream commits.
+- **Actual:** 14 files, 29 hunks, exactly as forecast. The `v0.15.1` forecast
+  in the playbook named every hard file correctly.
+- **Time:** about 2.5 hours, of which roughly an hour went to setup (no Go on
+  the NUC, no `node_modules`, a slow upstream fetch) and test runs, and the
+  rest to `auth.go`, `remotes-main.ts` and the new backend tests.
+- **Hard parts:** `auth.go`: OIDC mode became `authenticateOIDC` beside
+  upstream's `authenticate`, with a new `CredentialOIDC` kind so upstream's
+  `PairDevice` cannot turn an Authentik token into a device token (two new
+  fork-edited upstream files: `requestscope/scope.go`,
+  `client_time_zone_middleware.go`). `remotes-main.ts`: the sign-in branch
+  placed around upstream's `pairOrReuse`. `remotes-store.ts`: both seal steps
+  chained. Mobile: sign-in moved into `useManualConnect.ts`.
+- **Breakage without a conflict:** upstream added `tr.json`, which lacked
+  `remote.authentikHint`; two new upstream mobile tests failed at import
+  because they render screens that now load `lib/oidc.ts`; the fork's IPC test
+  harness lacked upstream's new required `cloudRequest`. Audit searches found
+  no bypass.
+- **Fork tests:** after resolving, desktop failed 3 of 86: two settings tests
+  selected the password field by its old label, and the password-host IPC test
+  saw upstream's new pairing request. Fixed by the new label and by pinning
+  both requests (method, path, credential). Backend gained the device-token
+  tests the owner decision asked for; each was checked by breaking
+  `authenticateOIDC` on purpose. Final: backend 28 tests and subtests pass,
+  desktop 86/86, mobile 44/44. Upstream: Go `httpd`, `mobilebridge`,
+  `oidcauth` pass (controllers only with the OIDC variables unset); named
+  desktop files 238 pass, 1 known Node 22 failure, 2 skipped; mobile `lib`
+  5222/5222.
+- **Decisions:** device tokens in OIDC mode built as decided on 2026-11-15.
+  Choice made within it: refusals other than a revoked device keep
+  `INVALID_TOKEN`, and a refused password still counts toward the lockout.
+- **Not done:** step 11 (rebuild and deploy), since `main` did not move. Small
+  open edges, for the owner: (1) in OIDC mode a paired device can still be
+  issued an AO account token, which the listener refuses in that mode; (2) on
+  the desktop, typing a pairing code into a signed-in host's edit form pairs a
+  device token, but the saved Authentik sign-in keeps taking precedence; (3)
+  editing a signed-in machine on the phone goes through upstream's edit path,
+  which the fork never adapted (unchanged from before).
+- **Changes to this skill:** SKILL.md: setup before step 2 (Go install,
+  `npm ci` in four places including the root, which `npm run api` needs),
+  step 3 runs `git log` in the upstream clone, step 8 unsets the OIDC
+  variables for upstream's Go tests and runs all of mobile `lib`.
+  `check-inventory.sh` takes its base from `MERGE_HEAD` during a merge, so
+  step 9 can pass before the commit. Playbook: "Known moves" rewritten from
+  forecast to facts, audit table for v0.15.8, two non-fork failures, the
+  import failure of new upstream mobile tests, the device-token decision marked
+  built. Inventory: rows for the new and moved hunks, "Last checked against"
+  v0.15.8. New wiring guards: the time-zone middleware's `CredentialOIDC` and
+  both connect forms' Authentik placeholder.
+
 ## 2026-11-15 — v0.14.10 → v0.15.1 — forecast only
 
 No merge was made. The fork's owner chose to keep the fork and merge by hand at
