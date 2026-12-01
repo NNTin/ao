@@ -9,7 +9,7 @@ afterwards, whatever the code looks like by then.
 row format (`| \`path\` | ... |`); a path ending in `/` covers everything below
 it. Update the rows in the same change that alters fork code.
 
-Last checked against: `v0.14.10`.
+Last checked against: `v0.15.8`.
 
 ## Contents
 
@@ -27,18 +27,21 @@ test changed because the fork changes what it asserts).
 
 ## A. Daemon: Authentik tokens on the remote listener
 
-With `AO_REMOTE_AUTH=oidc` the remote listener accepts only a verified
-Authentik access token. Tests: `backend/nntin/`.
+With `AO_REMOTE_AUTH=oidc` the remote listener accepts a verified Authentik
+access token or a device token, and pairs devices only with a one-time code.
+Tests: `backend/nntin/`.
 
 | Path | Kind | Fork needs |
 | --- | --- | --- |
 | `backend/internal/oidcauth/` | new | The verifier: RS256/ES256 only, issuer allowlist, audience, expiry with 30 s leeway, required group, JWKS cache with rate-limited refetch, `ConfigFromEnv`, `TrustedProxy`. Standard library only; the fork adds no Go dependency. |
-| `backend/internal/httpd/auth.go` | edit | In OIDC mode: a request authenticates only with a token the verifier accepts; the connection password and the account token are refused; a refusal answers 401 `INVALID_TOKEN` with `WWW-Authenticate: Bearer error="invalid_token"`; a request with no token does not count toward the lockout; the token's expiry is recorded on the connection. The lockout's client address also trusts `CF-Connecting-IP` from peers in `AO_TRUSTED_PROXIES`. Without a verifier, behaviour is upstream's. |
-| `backend/internal/httpd/lan_listener.go` | edit | `SetOIDC`/`OIDC` on `LANManager` (switching mode closes connections and resets lockouts); `lanConn.expires`; a sweep every 15 s that closes connections whose token expired. |
+| `backend/internal/httpd/auth.go` | edit | `authState.oidc`; `authenticateOIDC` beside upstream's `authenticate`, chosen in `authMiddleware` when a verifier is set. In OIDC mode: a request authenticates with a token the verifier accepts (credential kind `oidc`), a device token, or on the pairing route a pairing code; the connection password and the account token are refused; a removed device answers 401 `DEVICE_REVOKED` without counting toward the lockout; every other refusal answers 401 `INVALID_TOKEN` with `WWW-Authenticate: Bearer error="invalid_token"`; a request with no token does not count toward the lockout; the token's expiry is recorded on the connection. The lockout's client address (`clientSourceVia`, inside upstream's `lockoutKey`) also trusts `CF-Connecting-IP` from peers in `AO_TRUSTED_PROXIES`. Without a verifier, behaviour is upstream's. |
+| `backend/internal/httpd/requestscope/scope.go` | edit | `CredentialOIDC`, the kind an Authentik token authenticates as. It must not be `password` or `pairing-code`: upstream's `PairDevice` issues a device token for those. |
+| `backend/internal/httpd/client_time_zone_middleware.go` | edit | `trustedTimeZoneReporter` trusts `CredentialOIDC` like the other full credentials. |
+| `backend/internal/httpd/lan_listener.go` | edit | `SetOIDC`/`OIDC` on `LANManager`, after upstream's `ConnectedCredentials` (switching mode closes connections and resets lockouts); `lanConn.expires`; a sweep every 15 s that closes connections whose token expired, started in `start()`. |
 | `backend/internal/httpd/controllers/identity.go` | edit | The public identity probe returns `auth: {type: "oidc", issuer, clientId}` in OIDC mode and no `auth` otherwise. `IdentityAuthFromEnv` reads it from the environment: first issuer, client id. |
 | `backend/internal/httpd/controllers/dto.go` | edit | `IdentityResponse.Auth` and the `IdentityAuth` type. |
 | `backend/internal/httpd/api.go` | edit | One line: the identity controller is built with `Auth: controllers.IdentityAuthFromEnv()`. |
-| `backend/internal/daemon/daemon.go` | edit | Right after the remote listener is created: read `oidcauth.ConfigFromEnv`; an error stops the daemon (no fallback to password mode); a config calls `lan.SetOIDC`. Must run before the listener is restored or enabled. |
+| `backend/internal/daemon/daemon.go` | edit | Right after the remote listener is created and `UseDeviceCredentials` is called: read `oidcauth.ConfigFromEnv`; an error stops the daemon (no fallback to password mode); a config calls `lan.SetOIDC`. Must run before the listener is restored or enabled. |
 | `backend/internal/httpd/apispec/openapi.yaml` | generated | Carries `ControllersIdentityAuth` and `IdentityResponse.auth`. Regenerate with `npm run api`. |
 | `frontend/src/api/schema.ts` | generated | Same, as TypeScript types. Regenerate with `npm run api`. |
 
@@ -55,9 +58,9 @@ advertises. Tests: `frontend/src/nntin/`.
 | `frontend/src/main/remote-credentials.ts` | new | `currentBearer`/`bearerFor`: an entry with `oidc` sends its access token, never its password; other entries send the password. |
 | `frontend/src/main/remote-proxy.ts` | edit | Every upstream request and the tunnel WebSocket send `currentBearer(entry)`, not `entry.password`. A signed-in host gets a token before the proxy starts, renewal while it runs, and renewal stops on close. |
 | `frontend/src/main/remote-request.ts` | edit | `readRemoteIdentityDetails` returns the advertised sign-in with the host id; `probeRemote` takes the Bearer value to send. |
-| `frontend/src/main/remotes-main.ts` | edit | Add: a blank password requires an advertised sign-in, signs in, and saves the refresh token in the entry. Update: a signed-in host whose token cannot be renewed signs in again. Remove: forgets the host's tokens. Probes use `bearerFor`. Deps `identityAuth` and `openExternal`. |
-| `frontend/src/main/remotes-store.ts` | edit | `RemoteEntry.oidc`; `applyRemoteChanges` keeps it through edits and writes no `oidc` key for password hosts. Every entry passes through `openRefreshToken` when the file is read and `sealRefreshToken` when it is written. |
-| `frontend/src/renderer/i18n/` | edit | One key in each of the nine locale files: `remote.authentikHint`. |
+| `frontend/src/main/remotes-main.ts` | edit | Add: a blank password skips upstream's device pairing (`pairOrReuse`), requires an advertised sign-in, signs in, and saves the refresh token in the entry; a typed secret goes through upstream's pairing unchanged. Update: before upstream's pairing branch, a signed-in host saved without a password keeps its sign-in and signs in again if its token cannot be renewed. Remove: forgets the host's tokens. Probes use `bearerFor` (`probeWithCredential`). Deps `identityAuth` and `openExternal`. |
+| `frontend/src/main/remotes-store.ts` | edit | `RemoteEntry.oidc`; `applyRemoteChanges` keeps it through edits and writes no `oidc` key for password hosts. On read, upstream's `unseal` then `openRefreshToken`; on write, `sealRefreshToken` then upstream's `seal`. |
+| `frontend/src/renderer/i18n/` | edit | One key in each locale file (ten as of v0.15.8, `tr.json` added upstream): `remote.authentikHint`. |
 
 ## C. Desktop: no AO Cloud account, no auto-update
 
@@ -66,8 +69,8 @@ Tests: `frontend/src/nntin/`.
 | Path | Kind | Fork needs |
 | --- | --- | --- |
 | `frontend/src/shared/remote-account.ts` | new | `LOCAL_REMOTE_ACCOUNT`, the account id for hosts saved without an AO Cloud session. |
-| `frontend/src/main.ts` | edit | `registerRemotesIpc` gets `requireAccount` that never throws, `getAccountId` falling back to `LOCAL_REMOTE_ACCOUNT`, and `openExternal`. `configureRemoteTokens` saves a rotated refresh token to `remotes.json`. `protectRefreshTokens` turns on encryption of saved refresh tokens. `initAutoUpdates` returns at once (`FORK_DISABLES_AUTO_UPDATES`). |
-| `frontend/src/renderer/components/settings/RemoteHostsSettings.tsx` | edit | No "sign in to AO Cloud" gate; hosts load once the session state is known; the password field is optional with the Authentik hint; a host is sent to, or deleted from, AO Cloud only with an AO Cloud session. |
+| `frontend/src/main.ts` | edit | `registerRemotesIpc` gets `requireAccount` that never throws, `getAccountId` falling back to `LOCAL_REMOTE_ACCOUNT`, and `openExternal` (upstream's `cloudRequest` stays). `configureRemoteTokens` saves a rotated refresh token to `remotes.json`. `protectRefreshTokens` turns on encryption of saved refresh tokens, after upstream's `setPasswordCipher`/`sealSavedPasswords`. `initAutoUpdates` returns at once (`FORK_DISABLES_AUTO_UPDATES`). |
+| `frontend/src/renderer/components/settings/RemoteHostsSettings.tsx` | edit | No "sign in to AO Cloud" gate; hosts load once the session state is known; the password field is optional with the Authentik hint; a host is linked to (`linkAccountHost`), or deleted from, AO Cloud only with an AO Cloud session. |
 | `frontend/src/renderer/hooks/useRemoteHosts.ts` | edit | Enabled without a session; account id falls back to `LOCAL_REMOTE_ACCOUNT`; the AO Cloud host list is read only with a session. |
 | `frontend/src/renderer/routes/_shell.tsx` | edit | A remote host's route is left only when remote hosts are turned off, not when the AO Cloud session is missing. |
 
@@ -85,7 +88,9 @@ Connecting manually with a blank password signs in. Tests:
 | `packages/mobile/lib/config.ts` | edit | `authHeaders` uses `bearerHeader`; `loadConfig` awaits `initOidc` before reading storage. |
 | `packages/mobile/lib/connectRuntime.ts` | edit | `probeIdentityDetails` returns the advertised sign-in; `fetchAdvertisedEndpoints` uses `bearerHeader`. |
 | `packages/mobile/lib/hosts.ts` | edit | `removeHost` calls `forgetOidc`. |
-| `packages/mobile/lib/ManualConnectSheet.tsx` | edit | Blank password and an advertised sign-in: run `signInToHost`, stop if the user cancels, save the machine under its host id. Copy mentions Authentik. |
+| `packages/mobile/lib/useManualConnect.ts` | edit | The connect logic for both platforms' forms (upstream v0.15.x). Blank password and an advertised sign-in (`probeIdentityDetails`): run `signInToHost`, stop if the user cancels, save the machine under its host id. A blank password is never a pairing secret, so upstream's device pairing is skipped. |
+| `packages/mobile/lib/ManualConnectSheet.tsx` | edit | iOS form: the password placeholder mentions Authentik. |
+| `packages/mobile/lib/ManualConnectSheet.android.tsx` | edit | Android form: the same placeholder. |
 | `packages/mobile/app/_layout.tsx` | edit | The app is not ready until `initOidc` has resolved. |
 
 ## E. Mobile: own app identity and build
@@ -106,6 +111,8 @@ so upstream's edits merge. Also listed in `docs/nntin/testing.md`.
 | Path | Kind | Fork needs |
 | --- | --- | --- |
 | `frontend/src/renderer/components/settings/RemoteHostsSettings.test.tsx` | adapted | `it.skip` on "does not expose saved hosts or pairing controls before account sign-in"; the `toBeRequired()` assertion in "explains how to re-pair a saved host without an identity" replaced by a comment. |
+| `packages/mobile/lib/root-stack.test.tsx` | adapted | One line: `vi.mock("./oidc", () => ({ initOidc: async () => {} }))`. |
+| `packages/mobile/lib/ManualConnectSheet.test.tsx` | adapted | The `./connectRuntime` mock also returns `probeIdentityDetails` built from the test's `probeIdentity` with `auth: null`; one line `vi.mock("./oidc", …)`. |
 | `frontend/src/renderer/hooks/useRemoteHosts.test.tsx` | adapted | `it.skip` on "requires AO sign-in and disconnects remote hosts on sign-out". |
 | `packages/mobile/lib/settings-sheet.test.tsx` | adapted | One line: `vi.mock("./oidc", () => ({ initOidc: async () => {} }))`. |
 

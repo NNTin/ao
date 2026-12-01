@@ -11,7 +11,11 @@ inventory="$(cd "$(dirname "$0")/../references" && pwd)/fork-inventory.md"
 cd "$(git rev-parse --show-toplevel)"
 [ -f "$inventory" ] || die "Missing $inventory"
 
-base="$(base_tag)"
+# While a merge is in progress the base is the release being merged in, so the
+# inventory can be checked before the merge commit (SKILL.md step 9).
+ref=HEAD
+git rev-parse --quiet --verify MERGE_HEAD >/dev/null && ref=MERGE_HEAD
+base="$(base_tag "$ref")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 

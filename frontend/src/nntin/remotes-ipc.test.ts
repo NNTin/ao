@@ -38,6 +38,8 @@ function register(ipc: ReturnType<typeof fakeIpc>, deps: Pick<RemotesIpcDeps, "f
 		requireAccount: async () => undefined,
 		getAccountId: async () => LOCAL_REMOTE_ACCOUNT,
 		localIdentity: async () => "h_this_pc",
+		// Without an AO Cloud session nothing may reach AO Cloud.
+		cloudRequest: async () => { throw new Error("unexpected AO Cloud request"); },
 		...deps,
 	});
 }
@@ -58,6 +60,8 @@ const closers: Array<() => Promise<void>> = [];
 /** A daemon's remote listener: the public identity probe, and routes that accept the listed Bearer values. */
 async function fakeHost({ advertise, accept }: { advertise: boolean; accept: string[] }) {
 	const seen: Array<string | undefined> = [];
+	// Every request but the identity probe, with its Bearer value.
+	const requests: string[] = [];
 	const server = createServer((request, response) => {
 		response.setHeader("content-type", "application/json");
 		if (request.url === "/api/v1/identity") {
@@ -65,6 +69,7 @@ async function fakeHost({ advertise, accept }: { advertise: boolean; accept: str
 			return;
 		}
 		seen.push(request.headers.authorization);
+		requests.push(`${request.method} ${request.url} ${request.headers.authorization}`);
 		if (!accept.some((bearer) => request.headers.authorization === `Bearer ${bearer}`)) {
 			response.statusCode = 401;
 			response.end("{}");
@@ -76,7 +81,7 @@ async function fakeHost({ advertise, accept }: { advertise: boolean; accept: str
 	closers.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
 	const address = server.address();
 	if (!address || typeof address === "string") throw new Error("missing test port");
-	return { url: `http://127.0.0.1:${address.port}`, seen };
+	return { url: `http://127.0.0.1:${address.port}`, seen, requests };
 }
 
 const signedInEntry = (url: string, refreshToken: string): RemoteEntry => ({
@@ -140,7 +145,12 @@ describe("adding a host", () => {
 		await expect(ipc.invoke("remotes:add", { label: "Box", url: host.url, password: "secret" })).resolves.toBe("online");
 
 		expect(openExternal).not.toHaveBeenCalled();
-		expect(host.seen).toEqual(["Bearer secret"]);
+		// Upstream first offers the password for a device token (v0.15.0); this host
+		// predates device tokens, so the password is kept and checked. Nothing else sees it.
+		expect(host.requests).toEqual([
+			"POST /api/v1/remote-host/devices Bearer secret",
+			"GET /healthz Bearer secret",
+		]);
 		expect(await savedEntries(file)).toEqual([{ label: "Box", url: host.url, password: "secret", hostId: "h_nuc", accountUserId: LOCAL_REMOTE_ACCOUNT }]);
 	});
 

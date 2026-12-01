@@ -98,6 +98,18 @@ func (s *transitionLifecycleStore) CommitSessionControllerEpoch(
 	)
 }
 
+func (s *transitionLifecycleStore) CommitSessionControllerEpochArchivedChat(
+	_ context.Context,
+	id domain.SessionID,
+	source, target domain.SessionMode,
+	nativeConversationID string,
+	_ time.Time,
+) (bool, error) {
+	return (&fakeLCM{store: s.fakeStore}).changeControllerEpoch(
+		id, source, target, nativeConversationID, false,
+	)
+}
+
 func (s *transitionLifecycleStore) RestoreSessionControllerEpoch(
 	_ context.Context,
 	id domain.SessionID,
@@ -569,6 +581,9 @@ type transitionChat struct {
 	relayIDs         []string
 	supportsChat     bool
 	switchMarks      []string // account moves that told the chat why its turn stopped
+	boundaries       []string // degraded-handoff notices recorded in the timeline
+	boundaryErr      error
+	recordBoundary   func(ctx context.Context, id domain.SessionID, transitionID, summary string) error
 }
 
 type historyPolicyTransitionChat struct {
@@ -643,6 +658,17 @@ func (l *sqliteTransitionLifecycle) CommitControllerEpoch(
 	_ bool,
 ) (bool, error) {
 	return l.store.CommitSessionControllerEpoch(
+		ctx, id, source, target, nativeConversationID, time.Now(),
+	)
+}
+func (l *sqliteTransitionLifecycle) CommitControllerEpochArchivedChat(
+	ctx context.Context,
+	id domain.SessionID,
+	source, target domain.SessionMode,
+	nativeConversationID string,
+	_ bool,
+) (bool, error) {
+	return l.store.CommitSessionControllerEpochArchivedChat(
 		ctx, id, source, target, nativeConversationID, time.Now(),
 	)
 }
@@ -781,6 +807,16 @@ func (c *transitionChat) ArmChatHandoff(_ context.Context, _ domain.SessionID, p
 }
 func (c *transitionChat) MarkAccountSwitch(_ context.Context, _ domain.SessionID, accountID string) error {
 	c.switchMarks = append(c.switchMarks, accountID)
+	return nil
+}
+func (c *transitionChat) RecordInterfaceTransitionBoundary(ctx context.Context, id domain.SessionID, transitionID, summary string) error {
+	if c.boundaryErr != nil {
+		return c.boundaryErr
+	}
+	if c.recordBoundary != nil {
+		return c.recordBoundary(ctx, id, transitionID, summary)
+	}
+	c.boundaries = append(c.boundaries, summary)
 	return nil
 }
 func (c *transitionChat) PrepareChatHandoff(_ context.Context, _ domain.SessionID, policy domain.SessionInterfaceTransitionPolicy) error {

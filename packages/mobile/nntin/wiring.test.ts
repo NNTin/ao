@@ -30,12 +30,12 @@ const guards: Guard[] = [
 		why: "nothing connects before the saved sign-ins are loaded",
 	},
 	{
-		file: "lib/ManualConnectSheet.tsx",
+		file: "lib/useManualConnect.ts",
 		has: /\(\{ hostId, auth \} = await probeIdentityDetails\(target\)\)/,
 		why: "Connect manually reads the machine's sign-in method",
 	},
 	{
-		file: "lib/ManualConnectSheet.tsx",
+		file: "lib/useManualConnect.ts",
 		has: /if \(!target\.password && auth && hostId\) \{\s*if \(!await signInToHost\(hostId, auth\)\) return;\s*target\.hostId = hostId;\s*\}/,
 		why: "connecting with a blank password signs in with Authentik, and the machine is saved under its host id",
 	},

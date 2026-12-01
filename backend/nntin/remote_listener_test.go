@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +32,7 @@ const (
 	accountToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	apiPath      = "/api/v1/sessions"
 	previewPath  = "/api/v1/sessions/s1/preview/files/index.html"
+	pairPath     = "/api/v1/remote-host/devices"
 	loopback     = "127.0.0.1"
 )
 
@@ -41,10 +43,29 @@ var client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, T
 type remoteListener struct {
 	m    *httpd.LANManager
 	port int
+	// The daemon's device tokens and one-time pairing codes (upstream v0.15.0).
+	devices *mobilebridge.AccessDevices
+	codes   *mobilebridge.PairingCodes
+	// paired records each device the pairing route issued a token for.
+	paired *pairingBridge
+}
+
+// pairingBridge stands in for the daemon's bridge behind upstream's real
+// PairDevice handler. Only PairDevice is ever called.
+type pairingBridge struct {
+	*controllers.BridgeService
+	codes []string
+}
+
+func (b *pairingBridge) PairDevice(code, _, _ string) (controllers.PairDeviceResponse, error) {
+	b.codes = append(b.codes, code)
+	return controllers.PairDeviceResponse{HostID: testHostID, DeviceID: "dev_test", Token: mobilebridge.DeviceTokenPrefix + "issued"}, nil
 }
 
 // startListener puts the real remote listener in front of a stand-in for the
-// daemon's router: the real identity probe, and 200 for every other route. A
+// daemon's router: the real identity probe, upstream's real device pairing
+// handler, and 200 for every other route. Device tokens and pairing codes are
+// on, as in the daemon. A
 // nil verifier leaves the listener in password mode. allInterfaces binds as
 // `ao remote-host enable` does, which a test needs to arrive from an address
 // that is not loopback.
@@ -58,9 +79,17 @@ func startListener(t *testing.T, v *oidcauth.Verifier, allInterfaces bool) *remo
 	(&controllers.IdentityController{HostID: testHostID, Auth: auth}).Register(identity)
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/identity", http.StripPrefix("/api/v1", identity))
+	paired := &pairingBridge{}
+	mux.HandleFunc("POST "+pairPath, (&controllers.MobileController{Bridge: paired}).PairDevice)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
+	devices, err := mobilebridge.LoadAccessDevices(filepath.Join(t.TempDir(), "devices.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	codes := mobilebridge.NewPairingCodes(time.Now)
 	m := httpd.NewMobileLAN(mux, testHostID, 0, nil, nil)
+	m.UseDeviceCredentials(devices, codes)
 	m.SetPasswordHash(mobilebridge.HashPassword(pairingPass))
 	m.SetAccountTokenHash(mobilebridge.HashPassword(accountToken))
 	if v != nil {
@@ -79,7 +108,50 @@ func startListener(t *testing.T, v *oidcauth.Verifier, allInterfaces bool) *remo
 		defer cancel()
 		_ = m.Stop(ctx)
 	})
-	return &remoteListener{m: m, port: port}
+	return &remoteListener{m: m, port: port, devices: devices, codes: codes, paired: paired}
+}
+
+// pair sends the pairing request a device makes with bearer, through a loopback peer.
+func (l *remoteListener) pair(t *testing.T, visitor, bearer string) reply {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, "http://"+net.JoinHostPort(loopback, strconv.Itoa(l.port))+pairPath, strings.NewReader(`{"name":"phone","platform":"android"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("CF-Connecting-IP", visitor)
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	var envelope struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(body, &envelope)
+	return reply{status: resp.StatusCode, header: resp.Header, body: body, code: envelope.Code}
+}
+
+// device registers a paired device and returns its token.
+func (l *remoteListener) device(t *testing.T) (mobilebridge.AccessDevice, string) {
+	t.Helper()
+	device, token, err := l.devices.Issue("phone", "android", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return device, token
+}
+
+// pairingCode issues a one-time code, as `ao remote-host pair` does.
+func (l *remoteListener) pairingCode(t *testing.T) string {
+	t.Helper()
+	code, _, err := l.codes.Issue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code
 }
 
 type reply struct {
@@ -183,15 +255,20 @@ func (c *rawConn) closedWithin(d time.Duration) bool {
 
 func soon() time.Time { return time.Now().Add(5 * time.Minute) }
 
-func TestOIDCModeAcceptsOnlyVerifiedAccessTokens(t *testing.T) {
+// OIDC mode accepts a verified Authentik access token or a device token, and
+// nothing else: the pairing password and the AO account token are refused
+// (owner decision of 2026-11-15, built with the merge of v0.15.8).
+func TestOIDCModeAcceptsVerifiedAccessTokensAndDeviceTokens(t *testing.T) {
 	ti, stranger := newTestIssuer(t), newSecondIssuer(t)
 	l := startListener(t, oidcauth.New(ti.config()), false)
+	_, deviceToken := l.device(t)
 	for i, tc := range []struct {
 		name   string
 		bearer string
 		want   int
 	}{
 		{"valid access token", ti.token(t, soon()), http.StatusOK},
+		{"device token", deviceToken, http.StatusOK},
 		{"connection password", pairingPass, http.StatusUnauthorized},
 		{"AO account token", accountToken, http.StatusUnauthorized},
 		{"expired token", ti.token(t, time.Now().Add(-5*time.Minute)), http.StatusUnauthorized},
@@ -200,6 +277,7 @@ func TestOIDCModeAcceptsOnlyVerifiedAccessTokens(t *testing.T) {
 		{"signed with another provider's key", stranger.token(t, soon(), map[string]any{"iss": ti.issuer}), http.StatusUnauthorized},
 		{"not a token", "abc.def.ghi", http.StatusUnauthorized},
 		{"no credential", "", http.StatusUnauthorized},
+		{"pairing code outside the pairing route", l.pairingCode(t), http.StatusUnauthorized},
 	} {
 		// One visitor per case: five failures from one address lock it out.
 		got := l.as(t, fmt.Sprintf("203.0.113.%d", i+1), tc.bearer)
@@ -216,6 +294,61 @@ func TestOIDCModeAcceptsOnlyVerifiedAccessTokens(t *testing.T) {
 		if challenge := got.header.Get("WWW-Authenticate"); !strings.Contains(challenge, "invalid_token") {
 			t.Errorf("%s: WWW-Authenticate %q, want a Bearer invalid_token challenge", tc.name, challenge)
 		}
+	}
+}
+
+// A removed device is told so, rather than to sign in, and is not counted as a guess.
+func TestOIDCModeRefusesARevokedDevice(t *testing.T) {
+	ti := newTestIssuer(t)
+	l := startListener(t, oidcauth.New(ti.config()), false)
+	device, token := l.device(t)
+	if got := l.as(t, "203.0.113.1", token); got.status != http.StatusOK {
+		t.Fatalf("before revoking: got %d, want 200", got.status)
+	}
+	if _, _, err := l.devices.Revoke(device.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 6 {
+		got := l.as(t, "203.0.113.1", token)
+		if got.status != http.StatusUnauthorized || got.code != "DEVICE_REVOKED" {
+			t.Fatalf("revoked device: got %d %q, want 401 DEVICE_REVOKED", got.status, got.code)
+		}
+	}
+	if got := l.as(t, "203.0.113.1", ti.token(t, soon())); got.status != http.StatusOK {
+		t.Errorf("after a revoked device's requests, a valid token from the same visitor: got %d, want 200 (not locked out)", got.status)
+	}
+}
+
+// A device gets its token with a one-time code from `ao remote-host pair`.
+// Neither the pairing password nor an Authentik sign-in can pair one: an
+// Authentik token would otherwise become a credential Authentik cannot revoke.
+func TestOIDCModePairsADeviceOnlyWithAPairingCode(t *testing.T) {
+	ti := newTestIssuer(t)
+	l := startListener(t, oidcauth.New(ti.config()), false)
+	code := l.pairingCode(t)
+	for i, tc := range []struct {
+		name   string
+		bearer string
+		status int
+		code   string
+	}{
+		{"pairing password", pairingPass, http.StatusUnauthorized, "INVALID_TOKEN"},
+		{"AO account token", accountToken, http.StatusUnauthorized, "INVALID_TOKEN"},
+		{"Authentik access token", ti.token(t, soon()), http.StatusForbidden, "DEVICE_PAIRING"},
+	} {
+		got := l.pair(t, fmt.Sprintf("203.0.113.%d", i+1), tc.bearer)
+		if got.status != tc.status || got.code != tc.code {
+			t.Errorf("%s: got %d %q, want %d %q", tc.name, got.status, got.code, tc.status, tc.code)
+		}
+	}
+	if len(l.paired.codes) != 0 {
+		t.Fatalf("a device was paired without a pairing code: %v", l.paired.codes)
+	}
+	if got := l.pair(t, "203.0.113.9", code); got.status != http.StatusOK {
+		t.Fatalf("pairing code: got %d (%s), want 200", got.status, got.body)
+	}
+	if len(l.paired.codes) != 1 || l.paired.codes[0] != code {
+		t.Errorf("pairing code: bridge saw %v, want [%s]", l.paired.codes, code)
 	}
 }
 

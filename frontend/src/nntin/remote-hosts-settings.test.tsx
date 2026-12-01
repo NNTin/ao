@@ -40,7 +40,7 @@ const renderSettings = () => render(<QueryClientProvider client={new QueryClient
 async function addHost(password = ""): Promise<void> {
 	fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "NUC" } });
 	fireEvent.change(screen.getByRole("textbox", { name: "Address" }), { target: { value: "https://ao.example" } });
-	if (password) fireEvent.change(screen.getByLabelText("Connection password"), { target: { value: password } });
+	if (password) fireEvent.change(screen.getByLabelText("Pairing code or password"), { target: { value: password } });
 	fireEvent.click(screen.getByRole("button", { name: "Add host" }));
 	// The form empties once the save has finished.
 	await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(""));
@@ -65,7 +65,7 @@ it("lists saved hosts and pairing controls without an AO Cloud sign-in", async (
 
 it("adds a host without a password so it signs in with Authentik", async () => {
 	renderSettings();
-	const password = screen.getByLabelText("Connection password");
+	const password = screen.getByLabelText("Pairing code or password");
 	expect(password).not.toBeRequired();
 	expect(password).toHaveAttribute("placeholder", "Leave blank to sign in with Authentik");
 	await addHost();

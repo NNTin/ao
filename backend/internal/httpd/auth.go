@@ -10,22 +10,31 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
 	"github.com/aoagents/agent-orchestrator/backend/internal/oidcauth"
 )
 
 // authState keeps previously valid hashes so a client retrying an old password
 // after rotation cannot lock out a newly paired client behind the same address.
-// NNTin fork: oidc, when set, switches the listener to OIDC access tokens only.
 type authState struct {
 	hashes atomic.Pointer[authHashes]
-	oidc   atomic.Pointer[oidcauth.Verifier]
+	// Set once before the listener starts. Nil accepts only the shared credentials.
+	devices *mobilebridge.AccessDevices
+	codes   *mobilebridge.PairingCodes
+	// passwordOff makes the listener refuse the pairing password.
+	passwordOff atomic.Bool
+	// NNTin fork: oidc, when set, switches the listener to OIDC mode (authenticateOIDC).
+	oidc atomic.Pointer[oidcauth.Verifier]
 }
 type authHashes struct {
 	current string
 	account string
 	retired []string
 }
+
+// maxRetiredHashes bounds how many rotated passwords stay exempt from lockout.
+const maxRetiredHashes = 8
 
 func (a *authState) setHash(h string) {
 	for {
@@ -39,6 +48,9 @@ func (a *authState) setHash(h string) {
 			next.retired = append(next.retired, previous.retired...)
 			if previous.current != "" {
 				next.retired = append(next.retired, previous.current)
+			}
+			if len(next.retired) > maxRetiredHashes {
+				next.retired = next.retired[len(next.retired)-maxRetiredHashes:]
 			}
 		}
 		if a.hashes.CompareAndSwap(previous, next) {
@@ -70,6 +82,68 @@ func (a *authState) currentHash() string {
 		return hashes.current
 	}
 	return ""
+}
+
+// authenticate returns the credential tok matches. A pairing code counts only on
+// the pairing route. passwordRefused means tok is the password while it is off.
+func (a *authState) authenticate(tok string, pairing bool) (credential requestscope.Credential, ok, passwordRefused bool) {
+	if mobilebridge.PasswordMatches(a.currentHash(), tok) {
+		if a.passwordOff.Load() {
+			return requestscope.Credential{}, false, true
+		}
+		return requestscope.Credential{Kind: requestscope.CredentialPassword}, true, false
+	}
+	if mobilebridge.PasswordMatches(a.accountHash(), tok) {
+		return requestscope.Credential{Kind: requestscope.CredentialAccount}, true, false
+	}
+	if a.devices != nil {
+		if device, found := a.devices.Match(tok); found {
+			return requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: device.ID}, true, false
+		}
+	}
+	if pairing && a.codes != nil && a.codes.Valid(tok) {
+		return requestscope.Credential{Kind: requestscope.CredentialPairingCode}, true, false
+	}
+	return requestscope.Credential{}, false, false
+}
+
+// authenticateOIDC is authenticate in OIDC mode (NNTin fork): a verified
+// Authentik access token or a device token authenticates, and a pairing code
+// counts on the pairing route. The pairing password and the account token are
+// refused, so an Authentik token is never traded for a device token either:
+// PairDevice accepts only a pairing code or the password. expires is the
+// access token's expiry, zero for a device token.
+func (a *authState) authenticateOIDC(ctx context.Context, v *oidcauth.Verifier, tok string, pairing bool) (credential requestscope.Credential, ok bool, expires time.Time) {
+	if oidcauth.LooksLikeJWT(tok) {
+		if claims, err := v.Verify(ctx, tok); err == nil {
+			return requestscope.Credential{Kind: requestscope.CredentialOIDC}, true, claims.ExpiresAt
+		}
+		return requestscope.Credential{}, false, time.Time{}
+	}
+	if a.devices != nil {
+		if device, found := a.devices.Match(tok); found {
+			return requestscope.Credential{Kind: requestscope.CredentialDevice, DeviceID: device.ID}, true, time.Time{}
+		}
+	}
+	if pairing && a.codes != nil && a.codes.Valid(tok) {
+		return requestscope.Credential{Kind: requestscope.CredentialPairingCode}, true, time.Time{}
+	}
+	return requestscope.Credential{}, false, time.Time{}
+}
+
+func (a *authState) noteUse(credential requestscope.Credential, now time.Time) {
+	if a.devices == nil {
+		return
+	}
+	switch credential.Kind {
+	case requestscope.CredentialDevice:
+		a.devices.Touch(credential.DeviceID, now)
+	case requestscope.CredentialPassword:
+		a.devices.TouchShared(mobilebridge.SharedPassword, now)
+	case requestscope.CredentialAccount:
+		a.devices.TouchShared(mobilebridge.SharedAccount, now)
+	case requestscope.CredentialPairingCode:
+	}
 }
 
 func (a *authState) retiredPasswordMatches(token string) bool {
@@ -177,6 +251,16 @@ func clientSourceVia(r *http.Request, v *oidcauth.Verifier) string {
 	return src
 }
 
+// lockoutKey groups IPv6 sources by /64, since one client usually holds a
+// whole /64 and could otherwise rotate addresses past the lockout.
+func lockoutKey(src string) string {
+	ip := net.ParseIP(src)
+	if ip == nil || ip.To4() != nil {
+		return src
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
 func bearerToken(r *http.Request) string {
 	h := r.Header.Get("Authorization")
 	if strings.HasPrefix(h, "Bearer ") {
@@ -280,6 +364,12 @@ func isIdentityProbe(r *http.Request) bool {
 	return r.Method == http.MethodGet && r.URL.Path == identityProbePath
 }
 
+const devicePairPath = "/api/v1/remote-host/devices"
+
+func isDevicePairing(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.URL.Path == devicePairPath
+}
+
 // lanBearerContextKey is set only by the authenticated listener after a
 // successful bearer check. Preview-scoped cookies never confer API authority.
 type lanBearerContextKey struct{}
@@ -300,7 +390,7 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 			}
 			verifier := state.oidc.Load()
 			remoteSrc := sourceKey(r)
-			src := clientSourceVia(r, verifier) // for the lockout only
+			src := lockoutKey(clientSourceVia(r, verifier))
 			if lock.blocked(src) {
 				envelope.WriteAPIError(w, r, http.StatusTooManyRequests, "too_many_requests", "LOCKED_OUT",
 					"too many failed attempts; try again shortly", nil)
@@ -312,19 +402,14 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				conn.owner.mu.Lock()
 			}
 			// Record auth atomically with rotation's connection close.
-			var authenticated bool
+			var credential requestscope.Credential
+			var authenticated, passwordRefused bool
 			var expires time.Time
 			if verifier != nil {
-				// OIDC mode: only a verified access token authenticates; the
-				// connection password and account token are refused.
-				if oidcauth.LooksLikeJWT(tok) {
-					if claims, err := verifier.Verify(r.Context(), tok); err == nil {
-						authenticated, expires = true, claims.ExpiresAt
-					}
-				}
+				// NNTin fork: OIDC mode. See authenticateOIDC.
+				credential, authenticated, expires = state.authenticateOIDC(r.Context(), verifier, tok, isDevicePairing(r))
 			} else {
-				authenticated = mobilebridge.PasswordMatches(state.currentHash(), tok) ||
-					mobilebridge.PasswordMatches(state.accountHash(), tok)
+				credential, authenticated, passwordRefused = state.authenticate(tok, isDevicePairing(r))
 			}
 			if conn != nil {
 				if authenticated {
@@ -336,16 +421,24 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 			if authenticated {
 				lock.reset(src)
 				connected.report(remoteSrc)
+				state.noteUse(credential, lock.now())
 				maybeSetPreviewAuthCookie(w, r, tok)
+				ctx := requestscope.WithCredential(r.Context(), credential)
 				if bearerToken(r) != "" {
-					r = r.WithContext(context.WithValue(r.Context(), lanBearerContextKey{}, true))
+					ctx = context.WithValue(ctx, lanBearerContextKey{}, true)
 				} else {
-					r = r.WithContext(context.WithValue(r.Context(), lanPreviewCookieContextKey{}, true))
+					ctx = context.WithValue(ctx, lanPreviewCookieContextKey{}, true)
 				}
-				next.ServeHTTP(w, r)
+				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
 			if verifier != nil {
+				// NNTin fork: OIDC mode refuses with INVALID_TOKEN, except a removed device.
+				if strings.HasPrefix(tok, mobilebridge.DeviceTokenPrefix) {
+					envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_REVOKED",
+						"this device was removed from the host; pair it again", nil)
+					return
+				}
 				if tok != "" {
 					lock.fail(src)
 				}
@@ -354,7 +447,23 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 					"missing, invalid or expired access token; sign in again", nil)
 				return
 			}
-			if !state.retiredPasswordMatches(tok) {
+			if passwordRefused {
+				// Not a guess, so it does not count toward the lockout.
+				envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_CREDENTIAL_REQUIRED",
+					"this host no longer accepts the pairing password; pair this device again", nil)
+				return
+			}
+			if strings.HasPrefix(tok, mobilebridge.DeviceTokenPrefix) {
+				// A removed device. The distinct code stops it falling back to the password,
+				// and a 256-bit token is not a guess, so it does not count toward the lockout.
+				envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_REVOKED",
+					"this device was removed from the host; pair it again", nil)
+				return
+			}
+			// Only a presented password is a guess. A request with none (a
+			// browser opening the tunnel URL, its favicon) reveals nothing, and
+			// counting it locks out every device behind the visitor's IP.
+			if tok != "" && !state.retiredPasswordMatches(tok) {
 				lock.fail(src)
 			}
 			envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "BAD_PASSWORD",

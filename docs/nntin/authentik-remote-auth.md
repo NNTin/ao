@@ -2,7 +2,7 @@
 
 Fork-specific design. This private fork of
 [OrchestratorInc/agent-orchestrator](https://github.com/OrchestratorInc/agent-orchestrator)
-(Apache-2.0, based on v0.14.10) runs the AO daemon in the `ao` container on the NUC
+(Apache-2.0, based on v0.15.8) runs the AO daemon in the `ao` container on the NUC
 (Docker in WSL) and makes it reachable at `https://ao.nntin.xyz` for the desktop and
 mobile apps, authenticated by Authentik (`https://auth.nntin.xyz`, 5.2.10).
 
@@ -89,6 +89,13 @@ Implemented in `backend/internal/oidcauth` (verifier) and the remote listener
   signature against cached JWKS (refetched when a `kid` is unknown), `iss`, `aud`,
   `exp`/`nbf` with small leeway, and the group claim for user tokens. In `oidc` mode the
   connection password and account token are refused.
+- **Device tokens** (upstream v0.15.0, owner decision of 2026-11-15): `oidc` mode also
+  accepts a device token, and the pairing route accepts a one-time code from
+  `ao remote-host pair`. The pairing password and an Authentik token cannot pair a device,
+  so a sign-in never becomes a device token by itself. A removed device gets
+  `DEVICE_REVOKED`; every other refusal is `INVALID_TOKEN`. A paired device keeps its
+  access until `ao remote-host devices revoke`, whatever Authentik says: disabling a user
+  in Authentik does not cut off the devices that user paired.
 - **WebSocket/SSE:** the token is checked at the upgrade or request start. Long-lived
   connections are closed when the token they were opened with expires (the clients
   reconnect with a fresh token), the same mechanism `closeConnections(tokenHash)` uses
