@@ -57,8 +57,10 @@ docker run --rm -u "$(id -u):$(id -g)" \
 		npx expo prebuild --platform android --clean --no-install
 		cd android
 		sed -i "s|^org.gradle.jvmargs=.*|org.gradle.jvmargs=$AO_GRADLE_JVMARGS|" gradle.properties
-		grep -q "^org.gradle.jvmargs=$AO_GRADLE_JVMARGS\$" gradle.properties || echo "org.gradle.jvmargs=$AO_GRADLE_JVMARGS" >> gradle.properties
-		printf "org.gradle.workers.max=%s\nkotlin.daemon.jvmargs=-Xmx2g\n" "$AO_GRADLE_WORKERS" >> gradle.properties
+		grep -q "^org.gradle.jvmargs=$AO_GRADLE_JVMARGS\$" gradle.properties || printf "\norg.gradle.jvmargs=%s\n" "$AO_GRADLE_JVMARGS" >> gradle.properties
+		# Leading newline: prebuild may leave the last property without one.
+		printf "\norg.gradle.workers.max=%s\nkotlin.daemon.jvmargs=-Xmx2g\n" "$AO_GRADLE_WORKERS" >> gradle.properties
+		tail -5 gradle.properties
 		./gradlew --no-daemon assembleRelease
 		apk=app/build/outputs/apk/release/app-release.apk
 		tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
