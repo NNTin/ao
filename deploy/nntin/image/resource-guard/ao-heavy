@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Share one slot across AO projects, worktrees, package managers and simulations.
+set -euo pipefail
+if (( $# == 0 )); then
+  printf 'Usage: ao-heavy COMMAND [ARG ...]\n' >&2
+  exit 2
+fi
+if [[ "${AO_HEAVY_ACTIVE:-}" == "1" ]]; then
+  exec "$@"
+fi
+state_dir="/home/ao/.local/state/ao-resource-guard"
+mkdir -p "$state_dir"
+exec 9>>"$state_dir/heavy.lock"
+if ! flock -xn 9; then
+  printf '[ao-heavy] Waiting for the shared heavy-job slot.\n' >&2
+  flock -x 9
+fi
+export AO_HEAVY_ACTIVE=1
+export CMAKE_BUILD_PARALLEL_LEVEL=2 MAX_JOBS=2
+export OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2 NUMEXPR_NUM_THREADS=2
+export CARGO_BUILD_JOBS=2 npm_config_jobs=2 npm_config_workspace_concurrency=2
+export MAKEFLAGS="${MAKEFLAGS:-} -j2"
+cpus=$(/usr/bin/python3 -c 'import os; print(",".join(map(str, sorted(os.sched_getaffinity(0))[:2])))')
+exec /usr/bin/ionice -c 2 -n 7 /usr/bin/nice -n 10 /usr/bin/taskset -c "$cpus" "$@"

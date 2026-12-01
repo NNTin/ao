@@ -1,0 +1,49 @@
+#!/usr/bin/python3
+"""Route common heavy package/build commands through AO's shared slot."""
+import os
+import re
+import sys
+name = os.path.basename(sys.argv[0])
+node = '/usr/local/bin/node'
+commands = {
+    'npm': [node, '/usr/local/lib/node_modules/npm/bin/npm-cli.js'],
+    'npx': [node, '/usr/local/lib/node_modules/npm/bin/npx-cli.js'],
+    'pnpm': [node, '/usr/local/lib/node_modules/corepack/dist/pnpm.js'],
+    'make': ['/usr/bin/make'],
+}
+if name not in commands:
+    sys.exit('Unsupported resource-guard launcher: ' + name)
+args = sys.argv[1:]
+quick = args and all(a in ('-v', '--version', '-h', '--help') for a in args)
+heavy_token = re.compile(r'^(build|test|check|typecheck|lint|install|ci|add|update|rebuild|benchmark|simulate|simulation|physics|trial)(:.*)?$')
+heavy_tool = re.compile(r'(^|/)(vitest|playwright|tsc|tsup|vite|webpack|rollup|esbuild)(\.js)?$')
+heavy_path = re.compile(r'(^|/)(physics|simulations?|benchmarks?|trials?)(/|[.-])')
+heavy = not quick and (name == 'make' or any(
+    heavy_token.match(a) or heavy_tool.search(a) or heavy_path.search(a) for a in args
+))
+if 'dev' in args or '--watch' in args:
+    heavy = False
+if heavy:
+    result = []
+    limits = {'--jobs', '-j', '--workers', '--max-workers', '--maxWorkers', '--workspace-concurrency'}
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in limits and i + 1 < len(args) and args[i+1].isdigit():
+            result += [arg, str(min(2, max(1, int(args[i+1]))))]
+            i += 2
+            continue
+        match = re.fullmatch(r'(--jobs|--workers|--max-workers|--maxWorkers|--workspace-concurrency)=(\d+)', arg)
+        short = re.fullmatch(r'-j(\d+)', arg)
+        if match:
+            arg = match[1] + '=' + str(min(2, max(1, int(match[2]))))
+        elif short:
+            arg = '-j' + str(min(2, max(1, int(short[1]))))
+        elif arg == '-j' and name == 'make':
+            arg = '-j2'
+        result.append(arg)
+        i += 1
+    argv = ['/usr/local/bin/ao-heavy'] + commands[name] + result
+else:
+    argv = commands[name] + args
+os.execv(argv[0], argv)

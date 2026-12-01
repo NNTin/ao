@@ -1,0 +1,10 @@
+apiVersion: v2
+name: ao
+description: Agent Orchestrator host (NNTin fork) with Authentik sign-in on the remote listener
+type: application
+version: 0.1.0
+appVersion: "development"
+kubeVersion: ">=1.36.0-0 <1.37.0-0"
+home: https://github.com/NNTin/ao
+sources:
+  - https://github.com/NNTin/ao

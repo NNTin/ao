@@ -65,6 +65,13 @@ while IFS= read -r entry; do
 	stale=1
 done < "$tmp/listed"
 
+# The image's runtime comes from this upstream release; it must be the one the fork is based on.
+version_file=deploy/nntin/UPSTREAM_VERSION
+if [ -f "$version_file" ] && [ "$(tr -d '[:space:]' < "$version_file")" != "$base" ]; then
+	printf '%s names %s, but the fork is based on %s. Update it.\n' "$version_file" "$(tr -d '[:space:]' < "$version_file")" "$base"
+	stale=1
+fi
+
 if [ "$status" = 0 ] && [ "$stale" = 0 ]; then
 	printf 'Inventory matches the fork: %s changed path(s) against %s, %s inventory row(s).\n' \
 		"$(wc -l < "$tmp/changed" | tr -d ' ')" "$base" "$(wc -l < "$tmp/listed" | tr -d ' ')"

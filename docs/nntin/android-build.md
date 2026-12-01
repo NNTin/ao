@@ -16,7 +16,22 @@ What the fork changes in the mobile app (see
 
 ## Build
 
-On the NUC (needs only Docker):
+**In CI (normal):** `.github/workflows/nntin-apk.yml` builds and signs the APK on
+every push to `main` that changes `packages/mobile`, or when run by hand
+(`gh workflow run nntin-apk.yml --repo NNTin/ao`). It attaches the APK and its
+SHA-256 to a release named `android-v<version>-<run>`:
+
+```bash
+gh release list --repo NNTin/ao
+gh release download <tag> --repo NNTin/ao --pattern '*.apk'
+```
+
+It signs with the existing release key, from the repository secrets
+`ANDROID_RELEASE_KEYSTORE` (the keystore, base64) and
+`ANDROID_RELEASE_KEYSTORE_PASSWORD`, and refuses to build without them: an APK
+signed with another key cannot update the installed app.
+
+**On the NUC (by hand)**, needs only Docker:
 
 ```bash
 cd projects/ao

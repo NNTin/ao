@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "ao.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "ao.selector" . | nindent 4 }}
+  ports:
+    # The remote listener. The daemon's own port (3001) is loopback-only and unauthenticated.
+    - name: remote
+      port: {{ .Values.service.port }}
+      targetPort: remote

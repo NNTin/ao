@@ -1,0 +1,9 @@
+{
+  "image": { "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111" },
+  "imagePullSecrets": [{ "name": "ghcr-read" }],
+  "remoteAuth": { "audiences": ["ao-remote-client", "ao-aogram-client"], "trustedProxies": ["10.42.0.0/16"] },
+  "secretEnv": { "name": "ao-env" },
+  "git": { "userName": "nntin-bot", "userEmail": "bot@example.invalid" },
+  "projects": "projects: []\n",
+  "initScripts": { "10-hello.sh": "echo hello\n" }
+}

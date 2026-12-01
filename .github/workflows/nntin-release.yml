@@ -1,0 +1,135 @@
+# NNTin fork: publish the AO host image and its Helm chart for Kubernetes.
+#
+# Every push to main that touches the daemon or the deployment files publishes
+# ghcr.io/nntin/ao:sha-<commit> and the chart oci://ghcr.io/nntin/charts/ao
+# 0.1.0-main.<run>, which embeds that image's digest. Flux in
+# NNTin/lair.nntin.xyz follows the main channel by semver. Pull requests only
+# check the chart. Upstream's workflow files stay untouched.
+name: NNTin release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - backend/**
+      - charts/ao/**
+      - deploy/nntin/**
+      - .github/workflows/nntin-release.yml
+  pull_request:
+    paths:
+      - charts/ao/**
+      - deploy/nntin/**
+      - .github/workflows/nntin-release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nntin-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  chart:
+    name: Check chart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.2.4
+      - run: bash deploy/nntin/check-chart.sh
+
+  image:
+    name: Publish image
+    if: github.event_name != 'pull_request'
+    needs: chart
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      revision: ${{ steps.ref.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Resolve revision and tags
+        id: ref
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          {
+            echo "revision=$revision"
+            echo "tags<<EOF"
+            echo "ghcr.io/nntin/ao:sha-${revision:0:7}"
+            [ "$GITHUB_REF" = refs/heads/main ] && echo "ghcr.io/nntin/ao:main"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Download the upstream runtime (SHA-256 checked)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash deploy/nntin/fetch-release.sh
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/nntin/image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.ref.outputs.tags }}
+          build-args: REVISION=${{ steps.ref.outputs.revision }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.ref.outputs.revision }}
+          cache-from: type=gha,scope=ao
+          cache-to: type=gha,scope=ao,mode=max
+
+  publish-chart:
+    name: Publish chart
+    needs: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DIGEST: ${{ needs.image.outputs.digest }}
+      REVISION: ${{ needs.image.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.2.4
+      - name: Stamp the image digest, package and push
+        env:
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "no image digest: '$DIGEST'" >&2; exit 1; }
+          python3 - <<'PY'
+          import os, pathlib
+          path = pathlib.Path("charts/ao/values.yaml")
+          text = path.read_text()
+          old = '  digest: ""\n'
+          assert text.count(old) == 1, "values.yaml must hold exactly one empty image digest"
+          path.write_text(text.replace(old, f'  digest: "{os.environ["DIGEST"]}"\n'))
+          PY
+          version="0.1.0-main.$GITHUB_RUN_NUMBER"
+          helm template ao charts/ao --kube-version 1.36.4 --set 'remoteAuth.audiences={check}' > /dev/null
+          helm package charts/ao --version "$version" --app-version "$REVISION" --destination release
+          printf '%s' "$REGISTRY_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push "release/ao-$version.tgz" oci://ghcr.io/nntin/charts
+          {
+            echo "### Published ao $version"
+            echo "Commit \`$REVISION\`, image \`ghcr.io/nntin/ao@$DIGEST\`"
+            echo "Chart: \`oci://ghcr.io/nntin/charts/ao\` version \`$version\`"
+          } >> "$GITHUB_STEP_SUMMARY"

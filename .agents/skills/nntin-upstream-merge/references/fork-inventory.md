@@ -126,6 +126,10 @@ They cannot conflict. A merge still has to keep them working.
 | `frontend/src/nntin/` | new | Desktop acceptance tests. |
 | `packages/mobile/nntin/` | new | Mobile acceptance tests. |
 | `.github/workflows/nntin-fork.yml` | new | CI for the three suites. Upstream's workflow files stay untouched. |
+| `.github/workflows/nntin-release.yml` | new | On `main`: the image `ghcr.io/nntin/ao:sha-<commit>` and the chart `oci://ghcr.io/nntin/charts/ao` `0.1.0-main.<run>` with that image's digest stamped in, which Flux in `NNTin/lair.nntin.xyz` follows. Pull requests check the chart. |
+| `.github/workflows/nntin-apk.yml` | new | On `main` when `packages/mobile` changes: the APK signed with the existing release key (secrets `ANDROID_RELEASE_KEYSTORE`, `ANDROID_RELEASE_KEYSTORE_PASSWORD`), attached to a release `android-v<version>-<run>`. Refuses to build without the key. |
+| `charts/ao/` | new | The Kubernetes chart: one Deployment (Recreate) with a kept home volume, the remote listener Service on 3011 only, `enableServiceLinks: false` (a Service named `ao` would set `AO_PORT`), OIDC settings from values, credentials only by Secret reference. `deploy/nntin/check-chart.sh` checks the contract. |
+| `deploy/nntin/` | new | The image (`image/Dockerfile`, ported from nntin-labs `services/ao`), `fetch-release.sh` (upstream AppImage, SHA-256 checked) and `UPSTREAM_VERSION`, which must name the release the fork is based on (`scripts/check-inventory.sh` checks it). |
 | `docs/nntin/` | new | Design, build and test documentation. `authentik-remote-auth.md` names the upstream release the fork is based on. |
 | `.agents/skills/nntin-upstream-merge/` | new | This skill. |
 | `.agents/skills/.gitignore` | new | Re-includes this skill. Upstream's root `.gitignore` ignores every skill it does not list by name; this file avoids editing it. |

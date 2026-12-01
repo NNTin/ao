@@ -1,0 +1,15 @@
+{{- if or .Values.projects .Values.initScripts }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+  labels:
+    {{- include "ao.labels" . | nindent 4 }}
+data:
+  {{- with .Values.projects }}
+  projects.yaml: {{ . | quote }}
+  {{- end }}
+  {{- range $name, $script := .Values.initScripts }}
+  init-{{ $name }}: {{ $script | quote }}
+  {{- end }}
+{{- end }}

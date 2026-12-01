@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["image", "remoteAuth", "service", "persistence", "resources"],
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "digest"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "digest": { "type": "string", "pattern": "^(sha256:[a-f0-9]{64})?$" }
+      }
+    },
+    "imagePullSecrets": { "type": "array", "items": { "type": "object", "required": ["name"] } },
+    "remoteAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["oidc", "password"] },
+        "issuers": { "type": "array", "items": { "type": "string", "pattern": "^https://" } },
+        "clientId": { "type": "string" },
+        "audiences": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "requiredGroup": { "type": "string" },
+        "trustedProxies": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      },
+      "if": { "properties": { "mode": { "const": "oidc" } } },
+      "then": {
+        "required": ["issuers", "clientId", "audiences"],
+        "properties": {
+          "issuers": { "minItems": 1 },
+          "clientId": { "minLength": 1 },
+          "audiences": { "minItems": 1 }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "enum": ["ClusterIP", "NodePort", "LoadBalancer"] },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingClaim": { "type": "string" },
+        "size": { "type": "string", "minLength": 1 },
+        "storageClass": { "type": "string" },
+        "accessModes": { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+      }
+    },
+    "secretEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "name": { "type": "string" } }
+    },
+    "git": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "userName": { "type": "string" }, "userEmail": { "type": "string" } }
+    },
+    "timezone": { "type": "string" },
+    "env": {
+      "type": "array",
+      "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string", "minLength": 1 } } }
+    },
+    "projects": { "type": "string" },
+    "initScripts": { "type": "object", "additionalProperties": { "type": "string" } },
+    "extraVolumes": { "type": "array", "items": { "type": "object" } },
+    "extraVolumeMounts": { "type": "array", "items": { "type": "object" } },
+    "shmSize": { "type": "string" },
+    "resources": { "type": "object" },
+    "terminationGracePeriodSeconds": { "type": "integer", "minimum": 15 },
+    "nodeSelector": { "type": "object" },
+    "tolerations": { "type": "array" },
+    "affinity": { "type": "object" },
+    "podAnnotations": { "type": "object" }
+  }
+}

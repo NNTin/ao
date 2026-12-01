@@ -140,8 +140,9 @@ to a local upstream clone to fetch without downloading.
 
 9. **Bring the fork's documents up to date.** Update the inventory rows and its
    "Last checked against" line, the release named in
-   `docs/nntin/authentik-remote-auth.md`, and the adapted-test table in
-   `docs/nntin/testing.md`. `scripts/check-inventory.sh` must pass again; during
+   `docs/nntin/authentik-remote-auth.md` and in `deploy/nntin/UPSTREAM_VERSION`
+   (the image takes its runtime from that release), and the adapted-test table
+   in `docs/nntin/testing.md`. `scripts/check-inventory.sh` must pass again; during
    an uncommitted merge it compares against the release being merged.
 
 10. **Commit.** One merge commit, message `chore(nntin): merge upstream <tag>`;
@@ -153,9 +154,15 @@ to a local upstream clone to fetch without downloading.
     (`gh run list --repo NNTin/ao --branch main --limit 3`).
 
 11. **After `main` has the merge, rebuild what runs**, daemon and apps
-    together, because the apps refuse a host with a different API version:
-    the daemon image, the Windows installer (`docs/nntin/windows-build.md`) and
-    the APK (`docs/nntin/android-build.md`). Then check the real thing:
+    together, because the apps refuse a host with a different API version.
+    Pushing `main` does most of it (`docs/nntin/kubernetes.md`): **NNTin
+    release** publishes the image and the chart, which Flux in
+    `NNTin/lair.nntin.xyz` rolls out, and **NNTin APK** attaches a signed APK to
+    a release (`gh release list --repo NNTin/ao`). Watch both
+    (`gh run list --repo NNTin/ao --branch main`). The Compose host in
+    nntin-labs, while it runs, is rebuilt on the NUC with
+    `services/ao/ao-rebuild.sh --version <tag>`, and the Windows installer per
+    `docs/nntin/windows-build.md`. Then check the real thing:
     `https://<host>/api/v1/identity` shows `"auth":{"type":"oidc",…}`, the
     desktop and the phone sign in through Authentik, and aogram still connects.
 

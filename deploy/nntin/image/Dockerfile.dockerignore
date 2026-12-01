@@ -1,0 +1,7 @@
+# Build context for deploy/nntin/image/Dockerfile (the repository root): only
+# the daemon's source, the image files and the version file.
+*
+!backend/
+!deploy/nntin/UPSTREAM_VERSION
+!deploy/nntin/image/
+deploy/nntin/image/.release/*.part

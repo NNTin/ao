@@ -1,0 +1,157 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "ao.labels" . | nindent 4 }}
+spec:
+  # One AO host per volume: the daemon owns ~/.ao and the agents' tmux sessions.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "ao.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ao.selector" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      # A Service named "ao" would otherwise inject AO_PORT=tcp://..., which
+      # replaces the daemon's port setting.
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ao
+          image: {{ include "ao.image" . }}
+          imagePullPolicy: IfNotPresent
+          # The entrypoint starts as root to prepare the home volume and atd,
+          # then runs AO as the ao user (uid 1001).
+          ports:
+            - name: remote
+              containerPort: 3011
+          env:
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
+            {{- with .Values.git.userName }}
+            - name: GIT_USER_NAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.git.userEmail }}
+            - name: GIT_USER_EMAIL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq .Values.remoteAuth.mode "oidc" }}
+            - name: AO_REMOTE_AUTH
+              value: oidc
+            - name: AO_OIDC_ISSUER
+              value: {{ join "," .Values.remoteAuth.issuers | quote }}
+            - name: AO_OIDC_CLIENT_ID
+              value: {{ .Values.remoteAuth.clientId | quote }}
+            - name: AO_OIDC_AUDIENCES
+              value: {{ join "," .Values.remoteAuth.audiences | quote }}
+            - name: AO_OIDC_REQUIRED_GROUP
+              value: {{ .Values.remoteAuth.requiredGroup | quote }}
+            {{- with .Values.remoteAuth.trustedProxies }}
+            - name: AO_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.secretEnv.name }}
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          # The daemon itself (loopback, port 3001).
+          startupProbe:
+            exec:
+              command: [curl, -fsS, --max-time, "5", "http://127.0.0.1:3001/readyz"]
+            # The first start installs Claude Code into the home volume.
+            periodSeconds: 10
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command: [curl, -fsS, --max-time, "8", "http://127.0.0.1:3001/readyz"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 4
+          # Ready once the remote listener answers its public identity probe.
+          readinessProbe:
+            exec:
+              command: [curl, -fsS, --max-time, "5", "http://127.0.0.1:3011/api/v1/identity"]
+            periodSeconds: 15
+            timeoutSeconds: 8
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: home
+              mountPath: /home/ao
+            - name: shm
+              mountPath: /dev/shm
+            {{- if .Values.projects }}
+            - name: projects
+              mountPath: /opt/ao-config
+              readOnly: true
+            {{- end }}
+            {{- if .Values.initScripts }}
+            - name: init-scripts
+              mountPath: /opt/ao-init.d
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: home
+          persistentVolumeClaim:
+            claimName: {{ include "ao.claim" . }}
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.shmSize }}
+        {{- if .Values.projects }}
+        - name: projects
+          configMap:
+            name: {{ .Release.Name }}-config
+            items:
+              - key: projects.yaml
+                path: projects.yaml
+        {{- end }}
+        {{- if .Values.initScripts }}
+        - name: init-scripts
+          configMap:
+            name: {{ .Release.Name }}-config
+            defaultMode: 0755
+            items:
+              {{- range $name, $_ := .Values.initScripts }}
+              - key: init-{{ $name }}
+                path: {{ $name }}
+              {{- end }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
