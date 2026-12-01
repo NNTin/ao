@@ -58,8 +58,9 @@ jobs:
           echo "AO_ANDROID_KEY_DIR=$keydir" >> "$GITHUB_ENV"
       - name: Build
         env:
-          # A hosted runner has 16 GB; run 46655532202 ran out of metaspace with prebuild's defaults.
-          AO_GRADLE_JVMARGS: -Xmx6g -XX:MaxMetaspaceSize=2g
+          # 16 GB runner: prebuild's defaults ran out of metaspace (run 46655532202); a 6 GiB
+          # daemon with unbounded workers was killed (run 46660756644). The script caps workers at 2.
+          AO_GRADLE_JVMARGS: -Xmx4g -XX:MaxMetaspaceSize=1536m
         run: bash packages/mobile/scripts/nntin-build-apk.sh
       - name: Name the release
         id: name

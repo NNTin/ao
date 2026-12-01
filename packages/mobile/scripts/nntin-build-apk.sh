@@ -16,7 +16,9 @@ image="reactnativecommunity/react-native-android:latest"
 keydir="${AO_ANDROID_KEY_DIR:-$HOME/.config/ao-android}"
 # Gradle daemon memory. Prebuild's default (2 GiB heap, 512 MiB metaspace) runs out
 # in the release lint of the Expo modules.
-gradle_jvmargs="${AO_GRADLE_JVMARGS:--Xmx4g -XX:MaxMetaspaceSize=1g}"
+# Two workers: more ran a 16 GB CI runner out of memory, and the NUC's budget is two.
+gradle_jvmargs="${AO_GRADLE_JVMARGS:--Xmx4g -XX:MaxMetaspaceSize=1536m}"
+gradle_workers="${AO_GRADLE_WORKERS:-2}"
 while (($#)); do
 	case "$1" in
 		--out) out="${2:?--out needs a directory}"; shift 2 ;;
@@ -47,7 +49,7 @@ echo "== Building the APK in $image (arm64-v8a)"
 docker run --rm -u "$(id -u):$(id -g)" \
 	-e HOME=/tmp/home -e GRADLE_USER_HOME=/cache/gradle -e npm_config_cache=/cache/npm \
 	-e SENTRY_DISABLE_AUTO_UPLOAD=true -e EXPO_NO_TELEMETRY=1 -e CI=1 \
-	-e ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a -e "AO_GRADLE_JVMARGS=$gradle_jvmargs" \
+	-e ORG_GRADLE_PROJECT_reactNativeArchitectures=arm64-v8a -e "AO_GRADLE_JVMARGS=$gradle_jvmargs" -e "AO_GRADLE_WORKERS=$gradle_workers" \
 	-v "$repo:/repo" -v ao-mobile-build-cache:/cache -v "$keydir:/keys:ro" \
 	-w /repo/packages/mobile "$image" bash -euo pipefail -c '
 		mkdir -p /tmp/home
@@ -56,6 +58,7 @@ docker run --rm -u "$(id -u):$(id -g)" \
 		cd android
 		sed -i "s|^org.gradle.jvmargs=.*|org.gradle.jvmargs=$AO_GRADLE_JVMARGS|" gradle.properties
 		grep -q "^org.gradle.jvmargs=$AO_GRADLE_JVMARGS\$" gradle.properties || echo "org.gradle.jvmargs=$AO_GRADLE_JVMARGS" >> gradle.properties
+		printf "org.gradle.workers.max=%s\nkotlin.daemon.jvmargs=-Xmx2g\n" "$AO_GRADLE_WORKERS" >> gradle.properties
 		./gradlew --no-daemon assembleRelease
 		apk=app/build/outputs/apk/release/app-release.apk
 		tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
