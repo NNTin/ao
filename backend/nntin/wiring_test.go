@@ -66,7 +66,7 @@ func TestDaemonWiringForOIDC(t *testing.T) {
 		},
 		{
 			"../internal/daemon/daemon.go",
-			`(?s)oidcauth\.ConfigFromEnv\(os\.Getenv\)\s*if err != nil \{\s*return fmt\.Errorf\("remote auth: %w", err\)`,
+			`(?s)oidcauth\.ConfigFromEnv\(os\.Getenv\)\s*if err != nil \{\s*return errors\.Errorf\("remote auth: %w", err\)`,
 			"a broken OIDC configuration stops the daemon instead of falling back to password mode",
 		},
 		{

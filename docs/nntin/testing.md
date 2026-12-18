@@ -63,7 +63,7 @@ then update the pattern. Do not loosen a pattern only to make it pass.
 
 ## Upstream test files the fork touches
 
-Fork tests never go into upstream's test files. Five upstream test files still
+Fork tests never go into upstream's test files. Six upstream test files still
 differ from upstream, because the fork changes the behaviour they assert or
 loads a module their mocks do not cover:
 
@@ -74,6 +74,7 @@ loads a module their mocks do not cover:
 | `packages/mobile/lib/settings-sheet.test.tsx` | One added `vi.mock("./oidc", …)` line | The layout under test now loads saved sign-ins |
 | `packages/mobile/lib/root-stack.test.tsx` | One added `vi.mock("./oidc", …)` line | The same layout |
 | `packages/mobile/lib/ManualConnectSheet.test.tsx` | The `./connectRuntime` mock also provides `probeIdentityDetails` (from the test's own `probeIdentity`, with no sign-in); one added `vi.mock("./oidc", …)` line | The connect form reads the advertised sign-in and can start one |
+| `backend/internal/service/session/kept_artifacts_test.go` | Move the test clock forward from the actual archive time | The v0.16.1 fixture used a fixed date with a database timestamp from the wall clock. The test still checks deletion and artifact retention. |
 
 Each skipped test keeps upstream's body, so upstream's later edits to it merge
 without a conflict. The fork's replacement for each is in the fork folder named

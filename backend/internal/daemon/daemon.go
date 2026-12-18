@@ -1675,7 +1675,7 @@ func Run(buildVersion string) (retErr error) {
 	// broken OIDC configuration must not fall back to password mode.
 	oidcCfg, err := oidcauth.ConfigFromEnv(os.Getenv)
 	if err != nil {
-		return fmt.Errorf("remote auth: %w", err)
+		return errors.Errorf("remote auth: %w", err)
 	}
 	if oidcCfg != nil {
 		lan.SetOIDC(oidcauth.New(*oidcCfg))

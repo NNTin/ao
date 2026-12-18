@@ -117,6 +117,7 @@ so upstream's edits merge. Also listed in `docs/nntin/testing.md`.
 | `packages/mobile/lib/ManualConnectSheet.test.tsx` | adapted | The `./connectRuntime` mock also returns `probeIdentityDetails` built from the test's `probeIdentity` with `auth: null`; one line `vi.mock("./oidc", …)`. |
 | `frontend/src/renderer/hooks/useRemoteHosts.test.tsx` | adapted | `it.skip` on "requires AO sign-in and disconnects remote hosts on sign-out". |
 | `packages/mobile/lib/settings-sheet.test.tsx` | adapted | One line: `vi.mock("./oidc", () => ({ initOidc: async () => {} }))`. |
+| `backend/internal/service/session/kept_artifacts_test.go` | adapted | Backport the upstream retention test's wall-clock fix so its simulated time stays ahead of SQLite's actual archive timestamp. |
 
 ## G. Fork-only files
 
