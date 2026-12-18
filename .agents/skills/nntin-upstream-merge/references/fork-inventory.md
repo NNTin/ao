@@ -130,8 +130,8 @@ They cannot conflict. A merge still has to keep them working.
 | `packages/mobile/nntin/` | new | Mobile acceptance tests. |
 | `.github/workflows/nntin-fork.yml` | new | CI for the three fork suites. |
 | `.github/workflows/nntin-release.yml` | new | On `main`: the image `ghcr.io/nntin/ao:sha-<commit>` and the chart `oci://ghcr.io/nntin/charts/ao` `0.1.0-main.<run>` with that image's digest stamped in, which Flux in `NNTin/lair.nntin.xyz` follows. Pull requests check the chart. |
-| `.github/workflows/nntin-apk.yml` | new | Manual release after CI passes. Signs the Android APK with the existing key and publishes it with a checksum to `android-v<version>-<run>`. |
-| `.github/workflows/nntin-windows.yml` | new | Manual release after CI passes. Builds the unsigned Windows x64 installer from the tested revision and publishes it with a checksum to `desktop-v<version>-<commit>`. |
+| `.github/workflows/nntin-apk.yml` | new | Manual release after CI passes. Signs the Android APK with the existing key and uploads it with a checksum as `android-v<version>-<run>`. |
+| `.github/workflows/nntin-windows.yml` | new | Manual release after CI passes. Builds the unsigned Windows x64 installer from the tested revision and uploads it with a checksum as `desktop-v<version>-<commit>`. |
 | `charts/ao/` | new | The Kubernetes chart: one Deployment (Recreate) with a kept home volume, the remote listener Service on 3011 only, `enableServiceLinks: false` (a Service named `ao` would set `AO_PORT`), OIDC settings from values, credentials only by Secret reference. `deploy/nntin/check-chart.sh` checks the contract. |
 | `deploy/nntin/` | new | The image (`image/Dockerfile`, ported from nntin-labs `services/ao`), `fetch-release.sh` (upstream AppImage, SHA-256 checked) and `UPSTREAM_VERSION`, which must name the release the fork is based on (`scripts/check-inventory.sh` checks it). |
 | `docs/nntin/` | new | Design, build and test documentation. `authentik-remote-auth.md` names the upstream release the fork is based on. |

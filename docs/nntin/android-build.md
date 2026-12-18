@@ -18,8 +18,9 @@ What the fork changes in the mobile app (see
 
 **In CI (normal)**. After the checks for `main` pass, dispatch
 `gh workflow run nntin-apk.yml --repo NNTin/ao --ref main`. The workflow builds
-and signs the APK and attaches it with a SHA-256 checksum to
-`android-v<version>-<run>`.
+and signs the APK and uploads it with a SHA-256 checksum as
+`android-v<version>-<run>`. Download the artifact, verify the checksum, and
+publish both files to a release with that tag on the tested commit.
 
 ```bash
 gh release list --repo NNTin/ao

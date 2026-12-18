@@ -42,7 +42,9 @@ the "Changes to this skill" line is what makes the next merge easier.
   discovery and token exchange calls. Moved them to the shared request layer.
   GitHub lint caught a startup error that still used `fmt.Errorf`. Switched
   it to upstream's stack-recording error helper. Backported the upstream
-  wall-clock correction for the archive retention test.
+  wall-clock correction for the archive retention test. Kept the upstream
+  release permissions check intact by moving publication out of the public
+  build workflows. The workflows still produce installer and checksum files.
 - **Changes to this skill.** Added a temporary-worktree fallback to
   `fork-overlap.sh` and verified that it reports 8 files and 14 hunks on Git
   2.34. Updated the playbook, inventory, and command guidance for v0.16.1.

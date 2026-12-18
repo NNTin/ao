@@ -17,9 +17,10 @@ What the fork changes in the desktop app (see
 
 After the checks for `main` pass, dispatch
 `gh workflow run nntin-windows.yml --repo NNTin/ao --ref main`. The workflow
-builds the unsigned Windows x64 installer and publishes it with a SHA-256
-checksum under `desktop-v<version>-<commit>`. Download the Setup executable
-from the [releases page](https://github.com/NNTin/ao/releases).
+builds the unsigned Windows x64 installer and uploads it with a SHA-256
+checksum as `desktop-v<version>-<commit>`. Download the artifact, verify the
+checksum, and attach both files to the release on the tested commit. Published
+installers are listed on the [releases page](https://github.com/NNTin/ao/releases).
 
 ## Local build
 

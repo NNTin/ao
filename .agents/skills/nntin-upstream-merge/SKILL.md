@@ -162,9 +162,11 @@ to a local upstream clone to fetch without downloading.
     release** publishes the image and the chart, which Flux in
     `NNTin/lair.nntin.xyz` rolls out. After the checks pass on the target
     revision, dispatch **NNTin APK** and **NNTin Windows** if client releases
-    were requested. The workflows attach the signed APK and unsigned Windows
-    installer to separate tagged releases. See `docs/nntin/android-build.md`
-    and `docs/nntin/windows-build.md`. The Compose host in nntin-labs, while it
+    were requested. Download the signed APK and unsigned Windows installer,
+    verify their checksums, and attach them to separate tagged releases from
+    an authenticated release session. The public build jobs only upload
+    artifacts. See `docs/nntin/android-build.md` and `docs/nntin/windows-build.md`.
+    The Compose host in nntin-labs, while it
     runs, is rebuilt on the NUC with `services/ao/ao-rebuild.sh --version <tag>`.
     When the server is back online, verify that
     `https://<host>/api/v1/identity` shows `"auth":{"type":"oidc",…}`, the

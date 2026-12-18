@@ -14,8 +14,6 @@ jobs:
   installer:
     runs-on: windows-latest
     timeout-minutes: 45
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,9 +45,8 @@ jobs:
           AO_RELEASE_REPO: ${{ github.repository }}
         run: npm run make
         working-directory: frontend
-      - name: Publish installer and checksum
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Collect installer and checksum
+        id: installer
         shell: bash
         run: |
           set -euo pipefail
@@ -63,7 +60,10 @@ jobs:
           mkdir -p dist-release
           cp "${installers[0]}" "dist-release/$name"
           (cd dist-release && sha256sum "$name" > "$name.sha256")
-          gh release create "$tag" "dist-release/$name" "dist-release/$name.sha256" \
-            --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "AO (NNTin) Windows v$AO_DESKTOP_VERSION" \
-            --notes "Unsigned Windows x64 installer built from $GITHUB_SHA."
+          echo "artifact=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.installer.outputs.artifact }}
+          path: dist-release/*
+          retention-days: 30
+          if-no-files-found: error

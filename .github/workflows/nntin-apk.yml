@@ -1,5 +1,5 @@
 # NNTin fork: build the Android APK (AO (NNTin), xyz.nntin.ao), sign it with
-# the fork's release key, and attach it to a GitHub release of this repository.
+# the fork's release key, and upload the APK and checksum as build artifacts.
 #
 # The key comes from the secrets ANDROID_RELEASE_KEYSTORE (the keystore,
 # base64) and ANDROID_RELEASE_KEYSTORE_PASSWORD. It must be the key every
@@ -22,8 +22,6 @@ jobs:
     name: Build signed APK
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The React Native Android image and Gradle need more disk than a runner
@@ -57,33 +55,15 @@ jobs:
           # daemon with unbounded workers was killed (run 46660756644). The script caps workers at 2.
           AO_GRADLE_JVMARGS: -Xmx4g -XX:MaxMetaspaceSize=1536m
         run: bash packages/mobile/scripts/nntin-build-apk.sh
-      - name: Name the release
+      - name: Name the artifact
         id: name
         run: |
           set -euo pipefail
-          apk=$(ls packages/mobile/build/ao-nntin-*.apk)
           version=$(node -p "require('./packages/mobile/app.json').expo.version")
-          echo "apk=$apk" >> "$GITHUB_OUTPUT"
           echo "tag=android-v$version-$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-          echo "sha256=$(cat "$apk.sha256")" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ steps.name.outputs.tag }}
           path: packages/mobile/build/ao-nntin-*
           retention-days: 30
-      - name: Attach to a release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.name.outputs.tag }}
-          APK: ${{ steps.name.outputs.apk }}
-          SHA256: ${{ steps.name.outputs.sha256 }}
-        run: |
-          set -euo pipefail
-          gh release create "$TAG" "$APK" "$APK.sha256" \
-            --target "$GITHUB_SHA" \
-            --title "AO (NNTin) Android ${TAG#android-}" \
-            --notes "Signed APK for Android (arm64), built from \`$GITHUB_SHA\`. SHA-256: \`$SHA256\`. Install over the previous version; see docs/nntin/android-build.md."
-          {
-            echo "### $TAG"
-            echo "APK attached to release \`$TAG\` (SHA-256 \`$SHA256\`)"
-          } >> "$GITHUB_STEP_SUMMARY"
+          if-no-files-found: error
