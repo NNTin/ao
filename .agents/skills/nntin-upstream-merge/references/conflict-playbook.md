@@ -152,6 +152,28 @@ fails the same way without fork code is an environment problem.
 
 ## Known moves
 
+### Seen in v0.16.1 (2026-12-18)
+
+- The named agent credential and `CredentialOIDC` coexist in
+  `requestscope/scope.go`. Use the same token registry and grant gate in both
+  listener modes. Keep upstream's token-specific error, lockout behavior,
+  and preview-cookie restriction. Preserve expiry on tracked connections.
+- Automation webhooks use upstream's separate authenticated POST route.
+  Test that an OIDC listener reaches the webhook handler without an
+  Authentik token and that other methods still require listener auth.
+- Check every new WebSocket or host request for a raw saved password.
+  The localhost tunnel and host update requests both need the fork's bearer
+  helper. The attention controller's desktop credential list needs OIDC.
+  Remote computer-use calls still require a separately paired device as
+  upstream specifies.
+- Desktop host removal now uses `removeRemoteHost`. Pass a Cloud URL only for
+  an authenticated Cloud session so local removal works without an account.
+- Mobile manual identity and endpoint refresh use upstream's timed request
+  wrapper. Keep the identity sign-in metadata and `bearerHeader` inside it.
+  The early launch connection uses `loadConfig`, which awaits `initOidc`.
+- The container enables LAN access with `ao remote on --lan-only`.
+  Upstream keeps `ao remote-host enable` as an alias.
+
 ### Seen in v0.15.0 to v0.15.8 (merged 2026-12-01)
 
 The forecast for `v0.15.1` held: merging `v0.15.8` conflicted in the same 14
@@ -267,6 +289,14 @@ and `TestOIDCModePairsADeviceOnlyWithAPairingCode`, which drives upstream's real
 `remote-oidc-seal.ts` and `remote-oidc-keychain.ts` encrypt the desktop's
 refresh token with the OS keychain. How it meets upstream's password
 encryption is under "Known moves", Desktop.
+
+**Scoped agent tokens in OIDC mode** (owner, 2026-12-18). Accept tokens from
+the daemon's agent token registry with upstream's grant, expiry, and revocation
+rules. Keep Authentik, paired-device tokens, and one-time pairing codes.
+
+**Automation webhooks in OIDC mode** (owner, 2026-12-18). Allow upstream's
+secret-authenticated automation webhook POST route. Public routing remains a
+deployment setting.
 
 ### Open
 

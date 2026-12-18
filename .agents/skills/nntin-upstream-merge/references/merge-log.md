@@ -20,6 +20,30 @@ the "Changes to this skill" line is what makes the next merge easier.
 - **Changes to this skill:** <every edit made to SKILL.md, the references and the scripts, or "none needed" with a reason.>
 ```
 
+## 2026-12-18 — v0.15.8 → v0.16.1 — merged
+
+- **Forecast and actual merge.** Eight files and 14 conflicting hunks in both
+  runs. The release includes 968 commits beyond the previous base.
+- **Conflict resolution.** Kept upstream's IPC return value and update
+  requests, the fork's Authentik token handling, and upstream's mobile
+  connection timeouts. Changed container startup to the renamed LAN-only
+  CLI command.
+- **Audit.** The new localhost tunnel and host update requests needed the
+  fork's bearer helpers. The new attention route needed to recognize the
+  Authentik desktop credential. Local removal uses the shared upstream
+  helper without requiring an AO Cloud session.
+- **Owner decisions.** Keep Authentik, paired devices, and pairing codes,
+  and accept scoped agent tokens and secret-authenticated automation
+  webhooks. Work on `main` and check CI before cutting the client releases.
+- **Validation.** Pre-merge build, vet, type checks, and all fork suites
+  passed on Node 24. Added fork tests for agent grants and revocation,
+  webhook dispatch, and Authentik credentials on host update requests.
+- **Changes to this skill.** Added a temporary-worktree fallback to
+  `fork-overlap.sh` and verified that it reports 8 files and 14 hunks on Git
+  2.34. Updated the playbook, inventory, and command guidance for v0.16.1.
+  Recorded the Android and Windows release workflows and scoped the
+  upstream Pages and stable-release steps to repositories that use them.
+
 ## 2026-12-01 — v0.14.10 → v0.15.8 — merged
 
 Local merge commit on `nntin/merge-v0.15.8` (`015f31784`); not pushed, no

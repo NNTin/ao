@@ -1,0 +1,69 @@
+name: NNTin Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nntin-windows-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            packages/product-ui/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: npm ci
+        working-directory: packages/product-ui
+      - run: npm ci
+        working-directory: frontend
+      - name: Set the desktop version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < deploy/nntin/UPSTREAM_VERSION)"
+          version="${version#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm --prefix frontend pkg set "version=$version"
+          echo "AO_DESKTOP_VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build unsigned Windows installer
+        env:
+          AO_RELEASE_REPO: ${{ github.repository }}
+        run: npm run make
+        working-directory: frontend
+      - name: Publish installer and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' installers < <(find frontend/out/make -maxdepth 1 -type f -name '*Setup*.exe' -print0)
+          if [[ "${#installers[@]}" != 1 ]]; then
+            echo "::error::Expected one Windows Setup executable."
+            exit 1
+          fi
+          tag="desktop-v$AO_DESKTOP_VERSION-${GITHUB_SHA:0:12}"
+          name="ao-nntin-$AO_DESKTOP_VERSION-win32-x64-setup.exe"
+          mkdir -p dist-release
+          cp "${installers[0]}" "dist-release/$name"
+          (cd dist-release && sha256sum "$name" > "$name.sha256")
+          gh release create "$tag" "dist-release/$name" "dist-release/$name.sha256" \
+            --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "AO (NNTin) Windows v$AO_DESKTOP_VERSION" \
+            --notes "Unsigned Windows x64 installer built from $GITHUB_SHA."

@@ -86,7 +86,8 @@ to a local upstream clone to fetch without downloading.
    changed, the upstream commits about remote access or sign-in that touch
    fork-edited files, fork-edited files upstream moved or deleted, new locale
    files, and the conflicts of a merge computed in memory, without touching the
-   working tree. Read the pull requests of the listed commits that change how a
+   working tree. Older Git versions use a temporary detached worktree.
+   Read the pull requests of the listed commits that change how a
    host authenticates or pairs (`gh pr view <n> --repo OrchestratorInc/agent-orchestrator`),
    and skim `gh release view <tag> --repo OrchestratorInc/agent-orchestrator`.
 
@@ -109,9 +110,11 @@ to a local upstream clone to fetch without downloading.
    says what must be true afterwards; the conflict only shows what the lines
    used to look like. Start from upstream's side and add the fork's behaviour.
 
-6. **Make it compile.** `scripts/setup.sh`, then `scripts/verify-merge.sh
-   --fast`: Go build, vet and gofmt, both type checks, and the fork suites. The
-   type checkers find most of what Git missed.
+6. **Make it compile.** Run `scripts/setup.sh`. Regenerate with `npm run api`
+   before the first type check if you took upstream's generated files during
+   conflict resolution. Run `scripts/verify-merge.sh --fast` for Go build,
+   vet and gofmt, both type checks, and the fork suites. A full
+   `scripts/verify-merge.sh` includes those checks.
 
 7. **Audit for breakage without a conflict.** Run the searches in the
    playbook's audit section and read every hit that is new in this release.
@@ -157,12 +160,13 @@ to a local upstream clone to fetch without downloading.
     together, because the apps refuse a host with a different API version.
     Pushing `main` does most of it (`docs/nntin/kubernetes.md`): **NNTin
     release** publishes the image and the chart, which Flux in
-    `NNTin/lair.nntin.xyz` rolls out, and **NNTin APK** attaches a signed APK to
-    a release (`gh release list --repo NNTin/ao`). Watch both
-    (`gh run list --repo NNTin/ao --branch main`). The Compose host in
-    nntin-labs, while it runs, is rebuilt on the NUC with
-    `services/ao/ao-rebuild.sh --version <tag>`, and the Windows installer per
-    `docs/nntin/windows-build.md`. Then check the real thing:
+    `NNTin/lair.nntin.xyz` rolls out. After the checks pass on the target
+    revision, dispatch **NNTin APK** and **NNTin Windows** if client releases
+    were requested. The workflows attach the signed APK and unsigned Windows
+    installer to separate tagged releases. See `docs/nntin/android-build.md`
+    and `docs/nntin/windows-build.md`. The Compose host in nntin-labs, while it
+    runs, is rebuilt on the NUC with `services/ao/ao-rebuild.sh --version <tag>`.
+    When the server is back online, verify that
     `https://<host>/api/v1/identity` shows `"auth":{"type":"oidc",…}`, the
     desktop and the phone sign in through Authentik.
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { probeRemote, readRemoteIdentity, readRemoteIdentityDetails } from "../main/remote-request";
+import { remoteTokens } from "../main/remote-credentials";
+import { checkHostUpdate, probeRemote, readHostUpdate, readRemoteIdentity, readRemoteIdentityDetails, startHostUpdate } from "../main/remote-request";
 
 // NNTin fork: the identity probe carries the host's sign-in method, and the
 // health probe sends the credential it is given (main/remote-request.ts).
@@ -49,4 +50,25 @@ describe("health probe", () => {
 		await expect(probeRemote({ label: "Box", url: "http://box:3011", password: "pw", hostId: "h_box" }, fetchImpl)).resolves.toBe("online");
 		expect(sent(fetchImpl)).toBe("Bearer pw");
 	});
+});
+
+it("uses the current Authentik token for remote host update requests", async () => {
+	const entry = {
+		label: "NUC", url: "https://ao.example", hostId: "h_nuc", password: "leftover",
+		oidc: { issuer: ISSUER, clientId: "ao-remote", refreshToken: "refresh-test" },
+	};
+	const fetchImpl = answering({ state: "idle", version: "0.16.1", method: "service" });
+	remoteTokens.remember(entry.url, { accessToken: "access-test", expiresAt: Date.now() + 600_000 });
+	try {
+		await readHostUpdate(entry, fetchImpl);
+		await checkHostUpdate(entry, fetchImpl);
+		await startHostUpdate(entry, "v0.16.1", fetchImpl);
+		expect(fetchImpl.mock.calls.map(([url, init]) => [url, new Headers(init?.headers).get("authorization")])).toEqual([
+			["https://ao.example/api/v1/remote-host/update", "Bearer access-test"],
+			["https://ao.example/api/v1/remote-host/update/check", "Bearer access-test"],
+			["https://ao.example/api/v1/remote-host/update", "Bearer access-test"],
+		]);
+	} finally {
+		remoteTokens.forget(entry.url);
+	}
 });

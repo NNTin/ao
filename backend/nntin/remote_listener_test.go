@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"path/filepath"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
+	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
@@ -67,7 +70,7 @@ func (b *pairingBridge) PairDevice(code, _, _ string) (controllers.PairDeviceRes
 // handler, and 200 for every other route. Device tokens and pairing codes are
 // on, as in the daemon. A
 // nil verifier leaves the listener in password mode. allInterfaces binds as
-// `ao remote-host enable` does, which a test needs to arrive from an address
+// `ao remote on --lan-only` does, which a test needs to arrive from an address
 // that is not loopback.
 func startListener(t *testing.T, v *oidcauth.Verifier, allInterfaces bool) *remoteListener {
 	t.Helper()
@@ -79,6 +82,9 @@ func startListener(t *testing.T, v *oidcauth.Verifier, allInterfaces bool) *remo
 	(&controllers.IdentityController{HostID: testHostID, Auth: auth}).Register(identity)
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/identity", http.StripPrefix("/api/v1", identity))
+	hooks := chi.NewRouter()
+	(&controllers.AutomationsController{}).RegisterHook(hooks)
+	mux.Handle("/hooks/", hooks)
 	paired := &pairingBridge{}
 	mux.HandleFunc("POST "+pairPath, (&controllers.MobileController{Bridge: paired}).PairDevice)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -144,7 +150,7 @@ func (l *remoteListener) device(t *testing.T) (mobilebridge.AccessDevice, string
 	return device, token
 }
 
-// pairingCode issues a one-time code, as `ao remote-host pair` does.
+// pairingCode issues a one-time code, as `ao remote pair` does.
 func (l *remoteListener) pairingCode(t *testing.T) string {
 	t.Helper()
 	code, _, err := l.codes.Issue()
@@ -319,7 +325,7 @@ func TestOIDCModeRefusesARevokedDevice(t *testing.T) {
 	}
 }
 
-// A device gets its token with a one-time code from `ao remote-host pair`.
+// A device gets its token with a one-time code from `ao remote pair`.
 // Neither the pairing password nor an Authentik sign-in can pair one: an
 // Authentik token would otherwise become a credential Authentik cannot revoke.
 func TestOIDCModePairsADeviceOnlyWithAPairingCode(t *testing.T) {
@@ -367,6 +373,112 @@ func TestOIDCModeAcceptsEveryConfiguredIssuer(t *testing.T) {
 
 // The apps read the identity probe before they hold any credential: it tells
 // them which machine answered and where to sign in.
+func TestOIDCModeEnforcesAgentTokenGrants(t *testing.T) {
+	ti := newTestIssuer(t)
+	registry, err := access.LoadRegistry(access.TokensPath(t.TempDir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := access.NewGrant(access.LevelRead, []string{"test-project"}, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, secret, err := registry.Create("test-reader", grant, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	router := httpd.NewRouterWithControl(config.Config{}, log, nil, httpd.APIDeps{Access: registry}, httpd.ControlDeps{})
+	lan := httpd.NewMobileLAN(router, testHostID, 0, log, nil)
+	lan.UseAgentTokens(registry)
+	lan.SetOIDC(oidcauth.New(ti.config()))
+	port, err := lan.StartLoopback(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = lan.Stop(ctx)
+	})
+	request := func(method, path, credential string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(method, "http://"+net.JoinHostPort(loopback, strconv.Itoa(port))+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+credential)
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(body)
+	}
+	const whoami = "/api/v1/access/whoami"
+	if code, body := request(http.MethodGet, whoami, secret); code != http.StatusOK || !strings.Contains(body, `"kind":"token"`) {
+		t.Fatalf("scoped agent was not recognized: %d %s", code, body)
+	}
+	if code, body := request(http.MethodGet, "/api/v1/sessions", secret); code != http.StatusForbidden || !strings.Contains(body, "GRANT_REFUSED") {
+		t.Fatalf("project-scoped token could list all sessions: %d %s", code, body)
+	}
+	if code, body := request(http.MethodGet, "/api/v1/loopback-tunnel?port=1", secret); code != http.StatusForbidden || !strings.Contains(body, "GRANT_REFUSED") {
+		t.Fatalf("token reached the loopback tunnel: %d %s", code, body)
+	}
+	if _, revoked, err := registry.Revoke(token.ID); err != nil || !revoked {
+		t.Fatalf("could not revoke test token: %v", err)
+	}
+	for range 6 {
+		if code, body := request(http.MethodGet, whoami, secret); code != http.StatusUnauthorized || !strings.Contains(body, "AGENT_TOKEN_INVALID") {
+			t.Fatalf("revoked agent token did not get AGENT_TOKEN_INVALID: %d %s", code, body)
+		}
+	}
+	if code, body := request(http.MethodGet, whoami, ti.token(t, soon())); code != http.StatusOK {
+		t.Fatalf("revoked agent token attempts prevented Authentik sign-in: %d %s", code, body)
+	}
+}
+
+func TestOIDCModeRoutesAutomationHooksToTheirOwnAuthentication(t *testing.T) {
+	ti := newTestIssuer(t)
+	l := startListener(t, oidcauth.New(ti.config()), false)
+	url := "http://" + net.JoinHostPort(loopback, strconv.Itoa(l.port)) + "/hooks/test_key"
+	for _, tc := range []struct {
+		method string
+		status int
+		code   string
+	}{
+		// With no automation service, the real hook handler reports that
+		// hooks are unavailable. The listener must let it handle this POST.
+		{http.MethodPost, http.StatusNotImplemented, "HOOKS_UNAVAILABLE"},
+		{http.MethodGet, http.StatusUnauthorized, "INVALID_TOKEN"},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			req, err := http.NewRequest(tc.method, url, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Body.Close()
+			var body struct {
+				Code string `json:"code"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if res.StatusCode != tc.status || body.Code != tc.code {
+				t.Fatalf("got %d %s, want %d %s", res.StatusCode, body.Code, tc.status, tc.code)
+			}
+		})
+	}
+}
+
 func TestIdentityProbeIsPublicAndAdvertisesTheSignIn(t *testing.T) {
 	ti := newTestIssuer(t)
 	l := startListener(t, oidcauth.New(ti.config()), false)

@@ -28,14 +28,17 @@ const (
 	CredentialAccount     CredentialKind = "account"
 	CredentialDevice      CredentialKind = "device"
 	CredentialPairingCode CredentialKind = "pairing-code"
+	CredentialAgent       CredentialKind = "agent"
 	// CredentialOIDC is a verified Authentik access token (NNTin fork, OIDC mode).
 	CredentialOIDC CredentialKind = "oidc"
 )
 
-// Credential is what the LAN listener accepted. DeviceID is set for CredentialDevice.
+// Credential is what the LAN listener accepted. DeviceID is set for
+// CredentialDevice and TokenID for CredentialAgent.
 type Credential struct {
 	Kind     CredentialKind
 	DeviceID string
+	TokenID  string
 }
 
 type credentialKey struct{}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Forecast a merge of an upstream release into the fork: which fork-changed
-# files upstream also changed, and which files conflict. The merge is computed
-# in memory, so the working tree, the index and every branch stay as they are.
+# files upstream also changed, and which files conflict. The current checkout
+# stays untouched. Older Git versions use a temporary detached worktree.
 #
 #   .agents/skills/nntin-upstream-merge/scripts/fork-overlap.sh v0.15.1
 set -euo pipefail
@@ -14,7 +14,14 @@ ensure_ref "$target"
 
 base="$(git merge-base HEAD "$target")"
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trial=""
+cleanup() {
+	if [ -n "$trial" ]; then
+		git worktree remove --force "$trial" || return
+	fi
+	rm -rf "$tmp"
+}
+trap cleanup EXIT
 git diff --name-only "$base" HEAD | sort > "$tmp/fork"
 git diff --name-only "$base" "$target" | sort > "$tmp/upstream"
 comm -12 "$tmp/fork" "$tmp/upstream" > "$tmp/overlap"
@@ -67,15 +74,25 @@ fi
 
 # `git merge-tree -h` exits non-zero by design, so read its text, not its status.
 case "$(git merge-tree -h 2>&1 || true)" in
-	*--write-tree*) ;;
-	*) die "This Git cannot compute a merge in memory (needs 2.38+). Run the trial merge in a scratch clone instead." ;;
+	*--write-tree*)
+		status=0
+		git merge-tree --write-tree --name-only --no-messages HEAD "$target" > "$tmp/merge" || status=$?
+		[ "$status" -le 1 ] || die "git merge-tree failed (exit $status)."
+		tree="$(head -1 "$tmp/merge")"
+		tail -n +2 "$tmp/merge" | sed '/^$/d' | sort -u > "$tmp/conflicts"
+		;;
+	*)
+		printf 'Using a temporary worktree for this Git version.\n'
+		git -c submodule.recurse=false worktree add --quiet --detach "$tmp/trial" HEAD
+		trial="$tmp/trial"
+		if ! git -C "$trial" -c submodule.recurse=false merge --no-ff --no-commit "$target" > "$tmp/merge" 2>&1; then
+			git -C "$trial" diff --name-only --diff-filter=U | sort -u > "$tmp/conflicts"
+			[ -s "$tmp/conflicts" ] || die "$(cat "$tmp/merge")"
+		else
+			: > "$tmp/conflicts"
+		fi
+		;;
 esac
-
-status=0
-git merge-tree --write-tree --name-only --no-messages HEAD "$target" > "$tmp/merge" || status=$?
-[ "$status" -le 1 ] || die "git merge-tree failed (exit $status)."
-tree="$(head -1 "$tmp/merge")"
-tail -n +2 "$tmp/merge" | sed '/^$/d' | sort -u > "$tmp/conflicts"
 
 if [ ! -s "$tmp/conflicts" ]; then
 	printf 'Trial merge: no conflicts. Files that merge cleanly can still be wrong; run the audit in SKILL.md.\n'
@@ -86,7 +103,11 @@ printf 'Trial merge: %s conflicted file(s) (conflict hunks, kind):\n' "$(wc -l <
 total=0
 while IFS= read -r file; do
 	# A file one side deleted has no merged content to count hunks in.
-	hunks="$(git show "$tree:$file" 2>/dev/null | grep -c '^<<<<<<< ' || true)"
+	if [ -n "$trial" ]; then
+		hunks="$(grep -c '^<<<<<<< ' "$trial/$file" 2>/dev/null || true)"
+	else
+		hunks="$(git show "$tree:$file" 2>/dev/null | grep -c '^<<<<<<< ' || true)"
+	fi
 	total=$((total + ${hunks:-0}))
 	printf '  %3s  %-14s %s\n' "${hunks:--}" "$(classify "$file")" "$file"
 done < "$tmp/conflicts"

@@ -28,7 +28,15 @@ const cloud = vi.hoisted(() => ({
 	saveAccountRemoteHost: vi.fn(async () => undefined),
 	deleteAccountRemoteHost: vi.fn(async () => undefined),
 }));
-vi.mock("../renderer/lib/bridge", () => ({ aoBridge: { remotes } }));
+vi.mock("../renderer/lib/bridge", () => ({
+	aoBridge: {
+		remotes,
+		updates: {
+			onStatus: () => () => undefined,
+			getStatus: async () => ({ state: "idle" }),
+		},
+	},
+}));
 vi.mock("../renderer/lib/cloud-session", () => ({ useCloudSession: () => ({ status: account.status, signIn: vi.fn() }) }));
 vi.mock("../renderer/lib/account-remote-hosts", () => cloud);
 vi.mock("../renderer/hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloudUrl } }) }));

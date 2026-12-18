@@ -20,18 +20,21 @@ import { UnpairedState } from "../../lib/UnpairedState";
 import { PR_SUMMARY_REUSE_MS, usePRSummaries } from "../../lib/usePRSummaries";
 import { useRefreshActions } from "../../lib/useRefreshActions";
 import { MINUTE_MS, useNow } from "../../lib/useNow";
-import { useBoardFailure } from "../../lib/useBoardFailure";
+import { useBoardFailure, useBoardFailureKind } from "../../lib/useBoardFailure";
+import { useErrorShown } from "../../lib/telemetry/useErrorShown";
 import { TabPageScroll } from "../../lib/TabPageScroll";
 import { ToastHost } from "../../lib/Toast";
 import { useToast } from "../../lib/useToast";
 import { Button, EmptyState } from "../../lib/ui";
 import { useTheme, useThemedStyles } from "../../lib/ThemeProvider";
 import { space } from "../../lib/tokens";
+import { useGlassBarInset } from "../../lib/useHeaderOverlap";
 import type { DashboardPR } from "../../lib/api";
 import { hostedRowKey, type HostedSession } from "../../lib/hostedRows";
 import { useArchivedPRs, withArchivedPRSessions, type ArchivedPRSource } from "../../lib/archivedPRs";
 import type { ArchivedPRState } from "../../lib/api";
 import { useLastVerifiedConfigs } from "../../lib/useLastVerifiedConfig";
+import { prMergeKey, usePRMerges } from "../../lib/prMergeTracker";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
 
@@ -72,6 +75,9 @@ export default function PRsScreen() {
 
 function PRList() {
 	const t = useTheme();
+	// Android's clear pill bar: the list starts below it (iOS insets itself).
+	const glassInset = useGlassBarInset();
+	const barInset = Platform.OS === "android" ? glassInset : 0;
 	const styles = useThemedStyles(makeStyles);
 	const { hostId: routeHostId, projectId: routeProjectId } = useLocalSearchParams<PRsParams>();
 	const { hostStates, allSessions, configForHost, refreshAll, activeProjectId, cloud } = useApp();
@@ -99,6 +105,9 @@ function PRList() {
 	const archived = useArchivedPRs(archivedSources, { states: READ_ARCHIVED_STATES, refreshToken });
 	const archivedLoading = archivedStates.some((state) => archived.loading[state]);
 	const archivedKeys = useMemo(() => new Set(archived.sessions.map((session) => hostedRowKey(session.hostId, session.id))), [archived.sessions]);
+	// Merges started from a PR page: a finished one moves its row out of Open
+	// before the board's next poll says so, and one still running says Merging.
+	const merges = usePRMerges();
 	const prs = useMemo(() => {
 		// Hosted rows are structurally shared across sync/notification updates.
 		// Keep those identities, and deduplicate PRs within each machine only.
@@ -110,8 +119,11 @@ function PRList() {
 			if (rows) rows.push(session);
 			else byHost.set(session.hostId, [session]);
 		}
-		return [...byHost.values()].flatMap(sessions => collectPRs(sessions).filter(({ session }) => projectFilter === "all" || session.projectId === projectFilter));
-	}, [allSessions, archived.sessions, routeHostId, projectFilter]);
+		return [...byHost.values()].flatMap(sessions => collectPRs(sessions).filter(({ session }) => projectFilter === "all" || session.projectId === projectFilter))
+			.map((row) => row.pr.state !== "merged" && merges.get(prMergeKey(row.session.hostId, row.pr.url))?.status === "merged"
+				? { ...row, pr: { ...row.pr, state: "merged" as const } }
+				: row);
+	}, [allSessions, archived.sessions, routeHostId, projectFilter, merges]);
 	const configured = hostStates.length > 0 || Boolean(cloud);
 	const loading = visibleHosts.some((host) => host.loading) || (cloudShown && !cloudSessionsLoaded);
 	// A machine's failure fills the page only when nothing answers: with
@@ -193,6 +205,10 @@ function PRList() {
 		setRefreshToken((token) => token + 1);
 	}, [summaries.reload, cloudSummaries.reload]));
 	const failure = useBoardFailure();
+	const failureKind = useBoardFailureKind();
+	// The same condition as ListEmptyComponent's failure view below.
+	const listLoading = (loading && prs.length === 0) || (archivedLoading && filtered.length === 0);
+	useErrorShown(!listLoading && filtered.length === 0 && error ? failureKind : null);
 
 	// No haptic of its own: each platform's refresh control gives the feedback
 	// it gives everywhere, and the Retry buttons that run it too buzz once.
@@ -209,7 +225,7 @@ function PRList() {
 		return (
 			<View style={styles.screen} collapsable={false}>
 				<StackRootBack />
-				<TabPageScroll>
+				<TabPageScroll topInset={barInset}>
 					<UnpairedState />
 				</TabPageScroll>
 			</View>
@@ -242,10 +258,10 @@ function PRList() {
 				keyExtractor={listKey}
 				onViewableItemsChanged={onViewableItemsChanged}
 				contentInsetAdjustmentBehavior="automatic"
-				contentContainerStyle={{ flexGrow: 1, paddingBottom: space.xxl }}
+				contentContainerStyle={{ flexGrow: 1, paddingTop: barInset, paddingBottom: space.xxl }}
 				stickySectionHeadersEnabled={false}
 				ListHeaderComponent={listHeader}
-				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} {...refreshControlColors(t)} />}
+				refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} progressViewOffset={barInset} {...refreshControlColors(t)} />}
 				renderSectionHeader={({ section }) => <PRSectionHeader label={section.label} count={section.data.length} />}
 				renderItem={({ item: { pr, session }, index, section }) => {
 					const config = summaryConfigFor(session.hostId);
@@ -257,6 +273,7 @@ function PRList() {
 						showProject={showProject}
 						position={groupedRowPosition(index, section.data.length)}
 						now={now}
+						merging={merges.get(prMergeKey(session.hostId, pr.url))?.status === "merging"}
 						summary={isCloudHost(session.hostId) ? cloudSummaries.summaryFor(session.id, pr.number) : config ? summaries.summaryFor(config, session.id, pr.number) : undefined}
 						onLinkCopied={linkCopied}
 					/>;

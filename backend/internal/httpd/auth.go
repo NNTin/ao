@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/mobilebridge"
@@ -22,6 +23,7 @@ type authState struct {
 	// Set once before the listener starts. Nil accepts only the shared credentials.
 	devices *mobilebridge.AccessDevices
 	codes   *mobilebridge.PairingCodes
+	agents  *access.Registry
 	// passwordOff makes the listener refuse the pairing password.
 	passwordOff atomic.Bool
 	// NNTin fork: oidc, when set, switches the listener to OIDC mode (authenticateOIDC).
@@ -104,15 +106,17 @@ func (a *authState) authenticate(tok string, pairing bool) (credential requestsc
 	if pairing && a.codes != nil && a.codes.Valid(tok) {
 		return requestscope.Credential{Kind: requestscope.CredentialPairingCode}, true, false
 	}
+	if token, found := a.agents.Match(tok, time.Now()); found {
+		return requestscope.Credential{Kind: requestscope.CredentialAgent, TokenID: token.ID}, true, false
+	}
 	return requestscope.Credential{}, false, false
 }
 
 // authenticateOIDC is authenticate in OIDC mode (NNTin fork): a verified
-// Authentik access token or a device token authenticates, and a pairing code
-// counts on the pairing route. The pairing password and the account token are
-// refused, so an Authentik token is never traded for a device token either:
-// PairDevice accepts only a pairing code or the password. expires is the
-// access token's expiry, zero for a device token.
+// Authentik access token, a device token or a scoped agent token authenticates.
+// Pairing codes count only on the pairing route. The pairing password and
+// the account token are refused. PairDevice cannot trade an Authentik or
+// agent token for a device token. Expiring credentials also bound connections.
 func (a *authState) authenticateOIDC(ctx context.Context, v *oidcauth.Verifier, tok string, pairing bool) (credential requestscope.Credential, ok bool, expires time.Time) {
 	if oidcauth.LooksLikeJWT(tok) {
 		if claims, err := v.Verify(ctx, tok); err == nil {
@@ -128,10 +132,17 @@ func (a *authState) authenticateOIDC(ctx context.Context, v *oidcauth.Verifier, 
 	if pairing && a.codes != nil && a.codes.Valid(tok) {
 		return requestscope.Credential{Kind: requestscope.CredentialPairingCode}, true, time.Time{}
 	}
+	if token, found := a.agents.Match(tok, time.Now()); found {
+		return requestscope.Credential{Kind: requestscope.CredentialAgent, TokenID: token.ID}, true, token.ExpiresAt
+	}
 	return requestscope.Credential{}, false, time.Time{}
 }
 
 func (a *authState) noteUse(credential requestscope.Credential, now time.Time) {
+	if credential.Kind == requestscope.CredentialAgent {
+		a.agents.Touch(credential.TokenID, now)
+		return
+	}
 	if a.devices == nil {
 		return
 	}
@@ -419,10 +430,12 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				conn.owner.mu.Unlock()
 			}
 			if authenticated {
-				lock.reset(src)
-				connected.report(remoteSrc)
 				state.noteUse(credential, lock.now())
-				maybeSetPreviewAuthCookie(w, r, tok)
+				if credential.Kind != requestscope.CredentialAgent {
+					lock.reset(src)
+					connected.report(remoteSrc)
+					maybeSetPreviewAuthCookie(w, r, tok)
+				}
 				ctx := requestscope.WithCredential(r.Context(), credential)
 				if bearerToken(r) != "" {
 					ctx = context.WithValue(ctx, lanBearerContextKey{}, true)
@@ -432,8 +445,18 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
+			if passwordRefused {
+				// Not a guess, so it does not count toward the lockout.
+				envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_CREDENTIAL_REQUIRED",
+					"this host no longer accepts the pairing password; pair this device again", nil)
+				return
+			}
+			if strings.HasPrefix(tok, access.TokenPrefix) {
+				writeAgentTokenInvalid(w, r)
+				return
+			}
 			if verifier != nil {
-				// NNTin fork: OIDC mode refuses with INVALID_TOKEN, except a removed device.
+				// NNTin fork: OIDC mode refuses with INVALID_TOKEN, with specific errors for device and agent tokens.
 				if strings.HasPrefix(tok, mobilebridge.DeviceTokenPrefix) {
 					envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_REVOKED",
 						"this device was removed from the host; pair it again", nil)
@@ -447,12 +470,7 @@ func authMiddleware(state *authState, lock *lockout, connected *mobileConnectRep
 					"missing, invalid or expired access token; sign in again", nil)
 				return
 			}
-			if passwordRefused {
-				// Not a guess, so it does not count toward the lockout.
-				envelope.WriteAPIError(w, r, http.StatusUnauthorized, "unauthorized", "DEVICE_CREDENTIAL_REQUIRED",
-					"this host no longer accepts the pairing password; pair this device again", nil)
-				return
-			}
+
 			if strings.HasPrefix(tok, mobilebridge.DeviceTokenPrefix) {
 				// A removed device. The distinct code stops it falling back to the password,
 				// and a 256-bit token is not a guess, so it does not count toward the lockout.

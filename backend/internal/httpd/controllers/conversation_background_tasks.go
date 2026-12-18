@@ -2,13 +2,13 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -97,6 +97,7 @@ func (c *ConversationsController) backgroundTaskOutput(w http.ResponseWriter, r 
 		return
 	default:
 		out.Output, out.Truncated, out.Stale = output.Text, output.Truncated, output.Stale
+		out.LogOutsideWorkspace, out.LogOmitted, out.RunID = output.LogOutsideWorkspace, output.LogOmitted, output.RunID
 	}
 	envelope.WriteJSON(w, http.StatusOK, out)
 }

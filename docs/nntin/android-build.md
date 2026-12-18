@@ -16,10 +16,10 @@ What the fork changes in the mobile app (see
 
 ## Build
 
-**In CI (normal):** `.github/workflows/nntin-apk.yml` builds and signs the APK on
-every push to `main` that changes `packages/mobile`, or when run by hand
-(`gh workflow run nntin-apk.yml --repo NNTin/ao`). It attaches the APK and its
-SHA-256 to a release named `android-v<version>-<run>`:
+**In CI (normal)**. After the checks for `main` pass, dispatch
+`gh workflow run nntin-apk.yml --repo NNTin/ao --ref main`. The workflow builds
+and signs the APK and attaches it with a SHA-256 checksum to
+`android-v<version>-<run>`.
 
 ```bash
 gh release list --repo NNTin/ao

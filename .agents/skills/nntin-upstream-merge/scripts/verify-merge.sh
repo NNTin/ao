@@ -84,7 +84,7 @@ if [ -z "$fast" ]; then
 	# The release the generated files are compared with: the one being merged, or the base.
 	ref=HEAD
 	git rev-parse --quiet --verify MERGE_HEAD >/dev/null && ref=MERGE_HEAD
-	base="$(base_tag "$ref")"
+	base="$(base_tag "$ref")" || die "Could not identify the upstream release for API comparison."
 	step "regenerate API types" 1200 bash -c '
 		base="$1"
 		npm run api >/dev/null || exit 1

@@ -33,9 +33,14 @@ fetch_upstream_tags() {
 
 # The upstream release the fork is based on: the newest stable tag that the ref contains.
 base_tag() {
+	local ref="${1:-HEAD}" exact
+	if exact="$(git describe --exact-match --tags --match 'v[0-9]*' --exclude '*-*' "$ref" 2>/dev/null)"; then
+		printf '%s\n' "$exact"
+		return
+	fi
 	fetch_upstream_tags
-	git describe --tags --match 'v[0-9]*' --exclude '*-*' --abbrev=0 "${1:-HEAD}" 2>/dev/null ||
-		die "No upstream release tag (vX.Y.Z) is an ancestor of ${1:-HEAD}."
+	git describe --tags --match 'v[0-9]*' --exclude '*-*' --abbrev=0 "$ref" 2>/dev/null ||
+		die "No upstream release tag (vX.Y.Z) is an ancestor of $ref."
 }
 
 # Makes a ref available locally, fetching a release tag from upstream when needed.

@@ -8,11 +8,6 @@
 name: NNTin APK
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - packages/mobile/**
-      - .github/workflows/nntin-apk.yml
   workflow_dispatch:
 
 permissions:

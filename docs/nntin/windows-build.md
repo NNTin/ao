@@ -13,7 +13,17 @@ What the fork changes in the desktop app (see
 - **No auto-update:** the app doesn't update itself from upstream's release feed.
   Update by pulling and rebuilding ([Updating](#updating)).
 
-## 1. Install the tools
+## GitHub release
+
+After the checks for `main` pass, dispatch
+`gh workflow run nntin-windows.yml --repo NNTin/ao --ref main`. The workflow
+builds the unsigned Windows x64 installer and publishes it with a SHA-256
+checksum under `desktop-v<version>-<commit>`. Download the Setup executable
+from the [releases page](https://github.com/NNTin/ao/releases).
+
+## Local build
+
+### 1. Install the tools
 
 | Tool | Version | Get it |
 | --- | --- | --- |
@@ -33,10 +43,7 @@ go version       # go1.27.1 or newer
 The build needs no admin rights. Use a short path without spaces (for example
 `C:\src`); long paths can break `node_modules` on Windows.
 
-## 2. Get the code
-
-The repository is private, so sign in to GitHub when Git asks (Git Credential Manager
-opens a browser), or use an SSH key.
+### 2. Get the code
 
 ```powershell
 mkdir C:\src -Force
@@ -45,7 +52,7 @@ git clone https://github.com/NNTin/ao.git
 cd ao
 ```
 
-## 3. Install dependencies
+### 3. Install dependencies
 
 ```powershell
 cd C:\src\ao\packages\product-ui
@@ -58,7 +65,7 @@ npm ci
 
 `npm ci` in `frontend` also downloads Electron (about 100 MB).
 
-## 4. Build the installer
+### 4. Build the installer
 
 ```powershell
 cd C:\src\ao\frontend
@@ -78,7 +85,7 @@ It then packages the app and builds the NSIS installer. The first run takes a wh
 The installer lands in `C:\src\ao\frontend\out\make\`: the `.exe` whose name
 contains `Setup`.
 
-## 5. Install
+### 5. Install
 
 Run the `Setup` `.exe` from `out\make\`. Windows SmartScreen warns about an unknown publisher,
 because the build is unsigned. Choose **More info → Run anyway**. The installer is
@@ -86,7 +93,7 @@ per-user and needs no admin rights.
 
 If the official AO desktop app is installed, quit it first. Both use `%USERPROFILE%\.ao`.
 
-## 6. Connect to ao.nntin.xyz
+### 6. Connect to ao.nntin.xyz
 
 1. Start **Agent Orchestrator**.
 2. Open **Settings → Remote hosts** and turn on **Connect to remote hosts**.

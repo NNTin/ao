@@ -122,7 +122,7 @@ rm -f "$HOME/.ao/running.json"
     curl -fsS "http://127.0.0.1:${AO_PORT:-3001}/readyz" >/dev/null 2>&1 && break
     sleep 2
   done
-  /opt/ao-host/resources/daemon/ao remote-host enable >/dev/null \
+  /opt/ao-host/resources/daemon/ao remote on --lan-only >/dev/null \
     && echo "remote listener: enabled" || echo "remote listener: enable failed" >&2
   if [ -f /opt/ao-config/projects.yaml ]; then
     /usr/local/bin/ao-sync-projects || echo "ao-sync-projects: failed" >&2
