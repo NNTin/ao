@@ -33,8 +33,8 @@ func TestVerifyAcceptsValidTokens(t *testing.T) {
 			t.Fatalf("%s: unexpected claims %+v", tc.alg, claims)
 		}
 	}
-	// Audience given as an array, second configured audience (aogram).
-	if _, err := v.Verify(context.Background(), ti.sign(t, "RS256", rsaKid, with(ti.claims(now), "aud", []string{"something-else", "aogram-client"}))); err != nil {
+	// Audience given as an array, second configured audience.
+	if _, err := v.Verify(context.Background(), ti.sign(t, "RS256", rsaKid, with(ti.claims(now), "aud", []string{"something-else", "secondary-client"}))); err != nil {
 		t.Fatal(err)
 	}
 	if hits := ti.jwksHits.Load(); hits != 1 {
@@ -164,7 +164,7 @@ func TestConfigFromEnv(t *testing.T) {
 	}
 	cfg, err := oidcauth.ConfigFromEnv(env(map[string]string{
 		oidcauth.EnvMode: "oidc", oidcauth.EnvIssuer: "https://auth.example/application/o/ao/",
-		oidcauth.EnvAudiences: "ao-client, aogram-client", oidcauth.EnvRequiredGroup: "ao-users", oidcauth.EnvTrustedProxies: "172.21.0.0/16",
+		oidcauth.EnvAudiences: "ao-client, secondary-client", oidcauth.EnvRequiredGroup: "ao-users", oidcauth.EnvTrustedProxies: "172.21.0.0/16",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -198,8 +198,8 @@ func TestConfigFromEnv(t *testing.T) {
 func TestConfigFromEnvAdvertisesTheFirstIssuerAndTheClientID(t *testing.T) {
 	env := map[string]string{
 		oidcauth.EnvMode:      "oidc",
-		oidcauth.EnvIssuer:    "https://auth.example/application/o/ao-remote/, https://auth.example/application/o/ao-aogram/",
-		oidcauth.EnvAudiences: "aogram-client,ao-client",
+		oidcauth.EnvIssuer:    "https://auth.example/application/o/ao-remote/, https://auth.example/application/o/ao-secondary/",
+		oidcauth.EnvAudiences: "secondary-client,ao-client",
 		oidcauth.EnvClientID:  "ao-client",
 	}
 	cfg, err := oidcauth.ConfigFromEnv(func(k string) string { return env[k] })
@@ -216,26 +216,26 @@ func TestConfigFromEnvAdvertisesTheFirstIssuerAndTheClientID(t *testing.T) {
 }
 
 func TestVerifyAcceptsEachConfiguredIssuer(t *testing.T) {
-	apps, aogram := newTestIssuer(t), newSecondIssuer(t)
+	apps, secondary := newTestIssuer(t), newSecondIssuer(t)
 	now := time.Now()
 	// Both test servers share httptest's certificate, so one client trusts both.
 	v := oidcauth.New(oidcauth.Config{
-		Issuers:    []string{apps.issuer + "x/", apps.issuer, aogram.issuer},
+		Issuers:    []string{apps.issuer + "x/", apps.issuer, secondary.issuer},
 		Audiences:  []string{testAudience},
 		HTTPClient: apps.srv.Client(),
 		Now:        func() time.Time { return now },
 	})
-	for name, ti := range map[string]*testIssuer{"apps": apps, "aogram": aogram} {
+	for name, ti := range map[string]*testIssuer{"apps": apps, "secondary": secondary} {
 		if _, err := v.Verify(context.Background(), ti.sign(t, "RS256", rsaKid, ti.claims(now))); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
 	// A token signed by one issuer's key but claiming the other issuer fails.
-	if _, err := v.Verify(context.Background(), apps.sign(t, "RS256", rsaKid, with(apps.claims(now), "iss", aogram.issuer))); !errors.Is(err, oidcauth.ErrSignature) {
+	if _, err := v.Verify(context.Background(), apps.sign(t, "RS256", rsaKid, with(apps.claims(now), "iss", secondary.issuer))); !errors.Is(err, oidcauth.ErrSignature) {
 		t.Fatalf("cross-issuer token: got %v, want ErrSignature", err)
 	}
-	if apps.jwksHits.Load() != 1 || aogram.jwksHits.Load() != 1 {
-		t.Fatalf("JWKS hits apps=%d aogram=%d", apps.jwksHits.Load(), aogram.jwksHits.Load())
+	if apps.jwksHits.Load() != 1 || secondary.jwksHits.Load() != 1 {
+		t.Fatalf("JWKS hits apps=%d secondary=%d", apps.jwksHits.Load(), secondary.jwksHits.Load())
 	}
 }
 

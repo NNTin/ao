@@ -70,8 +70,7 @@ type testIssuer struct {
 // newTestIssuer starts a provider that signs with the first RSA key.
 func newTestIssuer(t *testing.T) *testIssuer { return newTestIssuerWithKey(t, 0) }
 
-// newSecondIssuer starts a provider with a different RSA key, like the
-// separate Authentik provider aogram's service account signs in to.
+// newSecondIssuer starts a provider with a different RSA key.
 func newSecondIssuer(t *testing.T) *testIssuer { return newTestIssuerWithKey(t, 1) }
 
 func newTestIssuerWithKey(t *testing.T, key int) *testIssuer {
@@ -117,7 +116,7 @@ func pad32(b []byte) []byte {
 func (ti *testIssuer) config() oidcauth.Config {
 	return oidcauth.Config{
 		Issuers:       []string{ti.issuer},
-		Audiences:     []string{testAudience, "aogram-client"},
+		Audiences:     []string{testAudience, "secondary-client"},
 		ClientID:      testAudience,
 		RequiredGroup: testGroup,
 		HTTPClient:    ti.srv.Client(),

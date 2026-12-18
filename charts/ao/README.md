@@ -20,21 +20,17 @@ push to `main` publishes `oci://ghcr.io/nntin/charts/ao` version
 ## Values that matter
 
 - `remoteAuth`: `oidc` (default) accepts Authentik access tokens and paired
-  device tokens only. Set `audiences` to the client ids of the apps' and
-  aogram's Authentik providers, and `trustedProxies` to the ingress pods' CIDR,
-  so lockouts count each visitor rather than the ingress.
+  device tokens only. Set `audiences` to the Authentik client ID and
+  `trustedProxies` to the ingress pods' CIDR so lockouts count each visitor.
 - `secretEnv.name`: a Secret passed as environment, with `ANTHROPIC_API_KEY` or
-  `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `GH_TOKEN`,
-  `AOGRAM_INBOUND_SECRET`, `AOGRAM_URL`.
+  `CLAUDE_CODE_OAUTH_TOKEN`, plus `OPENAI_API_KEY` and `GH_TOKEN`.
 - `persistence`: `/home/ao` holds `~/.ao` (AO's state and host identity, so
   paired apps stay paired), the worktrees and the agents' logins. The claim the
   chart creates is kept on uninstall; set `existingClaim` for one managed
   outside the chart.
 - `projects`: the contents of `projects.yaml`, applied once the daemon is ready
   (clone, add or update projects, start orchestrators).
-- `initScripts`, `extraVolumes`, `extraVolumeMounts`: deployment-specific
-  setup, e.g. aogram's MCP server mounted at `/opt/aogram-mcp`, which the image
-  registers for Claude Code and Codex when `AOGRAM_INBOUND_SECRET` is set.
+- `initScripts`, `extraVolumes`, `extraVolumeMounts`: deployment-specific setup.
 
 The pod starts as root to prepare the home volume and `atd`, then runs AO as
 uid 1001. Only port 3011, the authenticated remote listener, is exposed; the

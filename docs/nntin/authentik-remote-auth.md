@@ -12,7 +12,6 @@ mobile apps, authenticated by Authentik (`https://auth.nntin.xyz`, 5.2.10).
   at `ao.nntin.xyz`, with all functionality: REST, SSE events, the terminal/tunnel
   WebSocket, previews and artifacts.
 - The user signs in with Authentik. No shared connection password, no AO cloud account.
-- aogram (Telegram bot, same Docker network) keeps working without a human sign-in.
 
 ## Decisions
 
@@ -21,7 +20,6 @@ mobile apps, authenticated by Authentik (`https://auth.nntin.xyz`, 5.2.10).
 | Authentication | Option A below: the daemon validates Authentik-issued JWTs |
 | Mobile | Android, APK built from this fork |
 | Desktop | Windows, installer built from this fork (unsigned) |
-| aogram | Authentik service account (confidential client, client credentials) |
 
 ## How remote access works upstream
 
@@ -70,8 +68,6 @@ mobile apps, authenticated by Authentik (`https://auth.nntin.xyz`, 5.2.10).
     with a long lifetime, revocable per device in Authentik.
   - Access: bound to an Authentik group (e.g. `ao-users`), and the group is also checked
     in the daemon via a `groups` claim.
-- **Application `ao-aogram`**, confidential client, client credentials grant (service
-  account), audience `ao`. Used by aogram only, from the internal network.
 
 ### Daemon (Go)
 
@@ -81,9 +77,8 @@ Implemented in `backend/internal/oidcauth` (verifier) and the remote listener
 
 - New remote auth mode `oidc`, set by env:
   - `AO_REMOTE_AUTH=oidc`
-  - `AO_OIDC_ISSUER=https://auth.nntin.xyz/application/o/ao-remote/,https://auth.nntin.xyz/application/o/ao-aogram/`
-    (one issuer per Authentik provider; the first is the one the apps sign in with)
-  - `AO_OIDC_AUDIENCES=<ao client id>,<aogram client id>`
+  - `AO_OIDC_ISSUER=https://auth.nntin.xyz/application/o/ao-remote/`
+  - `AO_OIDC_AUDIENCES=ao-remote`
   - `AO_OIDC_REQUIRED_GROUP=ao-users`
 - In `authMiddleware`, accept `Authorization: Bearer <JWT>` when it verifies: the
   signature against cached JWKS (refetched when a `kid` is unknown), `iss`, `aud`,
@@ -137,7 +132,6 @@ Implemented in `backend/internal/oidcauth` (verifier) and the remote listener
   validates tokens itself.
 - Traefik: path allowlist (`/api/v1/`, `/healthz`, `/readyz`), request rate limit.
   Cloudflare: a rate-limit rule for the hostname.
-- aogram reaches `http://ao:3011` on `nntin-labs-network` with its client-credentials token.
 
 ## Upstream merges
 

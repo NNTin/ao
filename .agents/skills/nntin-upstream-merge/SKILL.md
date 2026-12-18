@@ -164,7 +164,7 @@ to a local upstream clone to fetch without downloading.
     `services/ao/ao-rebuild.sh --version <tag>`, and the Windows installer per
     `docs/nntin/windows-build.md`. Then check the real thing:
     `https://<host>/api/v1/identity` shows `"auth":{"type":"oidc",…}`, the
-    desktop and the phone sign in through Authentik, and aogram still connects.
+    desktop and the phone sign in through Authentik.
 
 12. **Improve this skill.** See below. The merge is not finished without it.
 

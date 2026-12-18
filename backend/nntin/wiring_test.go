@@ -29,8 +29,8 @@ func TestIdentityAuthFromEnv(t *testing.T) {
 	t.Run("oidc mode advertises the first issuer and the client id", func(t *testing.T) {
 		set(t, map[string]string{
 			oidcauth.EnvMode:      "oidc",
-			oidcauth.EnvIssuer:    "https://auth.example/application/o/ao-remote/,https://auth.example/application/o/ao-aogram/",
-			oidcauth.EnvAudiences: "ao-client,aogram-client",
+			oidcauth.EnvIssuer:    "https://auth.example/application/o/ao-remote/,https://auth.example/application/o/ao-secondary/",
+			oidcauth.EnvAudiences: "ao-client,secondary-client",
 		})
 		auth := controllers.IdentityAuthFromEnv()
 		if auth == nil || auth.Type != "oidc" || auth.Issuer != "https://auth.example/application/o/ao-remote/" || auth.ClientID != "ao-client" {

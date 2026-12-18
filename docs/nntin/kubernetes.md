@@ -29,8 +29,8 @@ One AO host, ported from the Compose image in nntin-labs (`services/ao`):
 - git, gh, Codex, the libraries Playwright browsers need, `atd`, and the
   resource guard (`ao-heavy`, which queues heavy npm/make commands);
 - the entrypoint: prepares the home volume, installs Claude Code into it on the
-  first start, registers aogram's MCP server when one is mounted, runs the
-  chart's init scripts, starts the daemon, enables the remote listener on 3011
+  first start, runs the chart's init scripts, starts the daemon, enables the
+  remote listener on port 3011
   and applies `projects.yaml`.
 
 Build it locally from the repository root:

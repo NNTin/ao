@@ -63,12 +63,11 @@ RUN useradd -m -u 1001 -s /bin/bash ao
 COPY deploy/nntin/image/entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY deploy/nntin/image/ao-npm-profile.sh /etc/profile.d/ao-npm.sh
 COPY deploy/nntin/image/ao-command-wrapper.sh /usr/local/bin/ao-command-wrapper
-COPY deploy/nntin/image/aogram-mcp-register.sh /usr/local/bin/aogram-mcp-register
 COPY deploy/nntin/image/ao-sync-projects.mjs /usr/local/bin/ao-sync-projects
 COPY deploy/nntin/image/resource-guard/ /opt/ao-resource-guard/
 COPY deploy/nntin/image/seed/ /opt/ao-seed/
 RUN chmod 755 /usr/local/bin/entrypoint.sh /usr/local/bin/ao-sync-projects /usr/local/bin/ao-command-wrapper \
-      /usr/local/bin/aogram-mcp-register /opt/ao-resource-guard/* \
+      /opt/ao-resource-guard/* \
     && chmod 644 /etc/profile.d/ao-npm.sh \
     && chmod -R a+rX /opt/ao-seed \
     && ln -sf /usr/local/bin/ao-command-wrapper /usr/local/bin/ao \
@@ -102,9 +101,8 @@ LABEL org.opencontainers.image.source="https://github.com/NNTin/ao" \
       org.opencontainers.image.description="Agent Orchestrator host with Authentik sign-in (NNTin fork)"
 
 # The daemon listens on 127.0.0.1:${AO_PORT}, unauthenticated and loopback only.
-# The remote listener on 3011 (enabled by the entrypoint) is what the apps, aogram
-# and the ingress use; with AO_REMOTE_AUTH=oidc it accepts Authentik and device
-# tokens only.
+# The apps and ingress use the remote listener on port 3011. With
+# AO_REMOTE_AUTH=oidc it accepts only Authentik and device tokens.
 ENV AO_PORT=3001
 EXPOSE 3011
 ENTRYPOINT ["/opt/ao-resource-guard/resource-entrypoint.sh"]

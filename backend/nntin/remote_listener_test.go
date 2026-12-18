@@ -1,7 +1,7 @@
 package nntin_test
 
 // NNTin fork: the remote listener in OIDC mode. Every test goes through a real
-// listener, as the desktop app, the phone and aogram do.
+// listener, as the desktop and mobile apps do.
 
 import (
 	"bufio"
@@ -352,14 +352,13 @@ func TestOIDCModePairsADeviceOnlyWithAPairingCode(t *testing.T) {
 	}
 }
 
-// aogram signs in with its own Authentik provider (a service account), so the
-// listener accepts tokens from every configured issuer.
+// The listener accepts tokens from every configured issuer.
 func TestOIDCModeAcceptsEveryConfiguredIssuer(t *testing.T) {
-	apps, aogram := newTestIssuer(t), newSecondIssuer(t)
+	apps, secondary := newTestIssuer(t), newSecondIssuer(t)
 	cfg := apps.config()
-	cfg.Issuers = []string{apps.issuer, aogram.issuer}
+	cfg.Issuers = []string{apps.issuer, secondary.issuer}
 	l := startListener(t, oidcauth.New(cfg), false)
-	for name, ti := range map[string]*testIssuer{"apps": apps, "aogram": aogram} {
+	for name, ti := range map[string]*testIssuer{"apps": apps, "secondary": secondary} {
 		if got := l.as(t, "", ti.token(t, soon())); got.status != http.StatusOK {
 			t.Errorf("%s token: got %d, want 200", name, got.status)
 		}

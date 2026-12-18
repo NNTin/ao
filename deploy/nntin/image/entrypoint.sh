@@ -102,10 +102,6 @@ if [ -x "$HOME/.local/bin/claude" ]; then
   rm -f "$HOME/.claude.json.tmp"
 fi
 
-# aogram MCP server (message_owner) for Claude Code and Codex, when the
-# deployment mounts its server at /opt/aogram-mcp. Best effort.
-/usr/local/bin/aogram-mcp-register || echo "aogram-mcp: registration failed" >&2
-
 # Deployment-specific setup (the chart's initScripts), run as ao in name order.
 # Best effort: a failing hook is reported and AO still starts.
 for hook in /opt/ao-init.d/*; do
@@ -118,8 +114,8 @@ done
 # previous daemon. Nothing is running yet (this script becomes the daemon).
 rm -f "$HOME/.ao/running.json"
 
-# Once the daemon is ready: turn on the remote listener (port 3011; the ingress,
-# aogram and the apps reach it; Authentik and device tokens only) and apply the
+# Once the daemon is ready, enable the remote listener on port 3011 for the
+# apps and ingress with Authentik and device tokens, then apply the
 # versioned project config (clone repos, add/update projects, start orchestrators).
 (
   for _ in $(seq 1 120); do

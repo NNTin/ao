@@ -23,8 +23,8 @@ grep -q 'enableServiceLinks: false' <<<"$rendered" || fail 'service links would 
 grep -q 'type: Recreate' <<<"$rendered" || fail 'two pods would share one AO home'
 
 grep -A1 'name: AO_REMOTE_AUTH' <<<"$rendered" | grep -q 'value: oidc' || fail 'remote listener is not in OIDC mode'
-grep -A1 'name: AO_OIDC_ISSUER' <<<"$rendered" | grep -q '"https://auth.nntin.xyz/application/o/ao-remote/,https://auth.nntin.xyz/application/o/ao-aogram/"' || fail 'issuers not rendered in order'
-grep -A1 'name: AO_OIDC_AUDIENCES' <<<"$rendered" | grep -q '"ao-remote-client,ao-aogram-client"' || fail 'audiences not rendered'
+grep -A1 'name: AO_OIDC_ISSUER' <<<"$rendered" | grep -q '"https://auth.nntin.xyz/application/o/ao-remote/"' || fail 'default issuer not rendered'
+grep -A1 'name: AO_OIDC_AUDIENCES' <<<"$rendered" | grep -q '"ao-remote-client"' || fail 'audiences not rendered'
 grep -A1 'name: AO_TRUSTED_PROXIES' <<<"$rendered" | grep -q '"10.42.0.0/16"' || fail 'trusted proxies not rendered'
 ! helm template ao "$chart" --kube-version "$kube" -f "$values" --set 'remoteAuth.audiences=null' >/dev/null 2>&1 \
 	|| fail 'OIDC mode rendered without audiences'

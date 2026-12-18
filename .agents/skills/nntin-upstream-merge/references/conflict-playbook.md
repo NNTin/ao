@@ -254,7 +254,7 @@ OIDC mode now behaves as follows:
 What changes with it, to say plainly when the merge is reported: a paired
 device keeps its access until `ao remote-host devices revoke`, whatever
 Authentik says. Disabling a user in Authentik no longer cuts off devices that
-user paired. aogram may hold a device token instead of its service account.
+user paired.
 
 Tests, in `backend/nntin/remote_listener_test.go`:
 `TestOIDCModeAcceptsVerifiedAccessTokensAndDeviceTokens` (renamed from

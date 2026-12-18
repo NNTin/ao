@@ -8,7 +8,7 @@ image:
 
 imagePullSecrets: []
 
-# The remote listener (port 3011): the apps, aogram and the ingress reach AO here.
+# The remote listener (port 3011): the apps and the ingress reach AO here.
 # mode oidc accepts Authentik access tokens and paired device tokens only
 # (docs/nntin/authentik-remote-auth.md); mode password is upstream's behaviour.
 remoteAuth:
@@ -16,9 +16,8 @@ remoteAuth:
   # The first issuer is the one the apps sign in with.
   issuers:
     - https://auth.nntin.xyz/application/o/ao-remote/
-    - https://auth.nntin.xyz/application/o/ao-aogram/
   clientId: ao-remote
-  # Accepted aud values: the client ids of the apps' and aogram's providers.
+  # Accepted aud values from the configured OIDC provider.
   audiences: []
   requiredGroup: ao-users
   # CIDRs of the reverse proxies whose CF-Connecting-IP the lockout trusts.
@@ -37,8 +36,7 @@ persistence:
   accessModes: [ReadWriteOnce]
 
 # Secret with ANTHROPIC_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, OPENAI_API_KEY,
-# GH_TOKEN, AOGRAM_INBOUND_SECRET and the like, passed as environment. The chart
-# never owns credentials.
+# and GH_TOKEN, passed as environment. The chart never owns credentials.
 secretEnv:
   name: ""
 
@@ -60,7 +58,7 @@ projects: ""
 # (file name -> script). For deployment-specific setup.
 initScripts: {}
 
-# Extra volumes and mounts, e.g. aogram's MCP server at /opt/aogram-mcp.
+# Extra volumes and mounts for deployment-specific configuration.
 extraVolumes: []
 extraVolumeMounts: []
 
