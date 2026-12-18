@@ -170,7 +170,9 @@ fails the same way without fork code is an environment problem.
   an authenticated Cloud session so local removal works without an account.
 - Mobile manual identity and endpoint refresh use upstream's timed request
   wrapper. Keep the identity sign-in metadata and `bearerHeader` inside it.
-  The early launch connection uses `loadConfig`, which awaits `initOidc`.
+  Authentik discovery and token exchanges also use the wrapper so a dropped
+  connection cannot hold up launch. The early launch connection uses
+  `loadConfig`, which awaits `initOidc`.
 - The container enables LAN access with `ao remote on --lan-only`.
   Upstream keeps `ao remote-host enable` as an alias.
 

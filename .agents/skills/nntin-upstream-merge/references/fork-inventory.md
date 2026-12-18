@@ -83,7 +83,7 @@ Connecting manually with a blank password signs in. Tests:
 
 | Path | Kind | Fork needs |
 | --- | --- | --- |
-| `packages/mobile/lib/oidc.ts` | new | PKCE through `expo-web-browser` with redirect `ao-nntin://auth/callback`; refresh token in SecureStore per host id; access tokens in memory, renewed every 30 s when within 90 s of expiry; `initOidc` never rejects. Errors are `AoError` with `OIDC_*` codes: upstream's bare-error ratchet counts this file. |
+| `packages/mobile/lib/oidc.ts` | new | PKCE through `expo-web-browser` with redirect `ao-nntin://auth/callback`. Discovery and token exchange use the timed request layer. The refresh token stays in SecureStore per host ID. Access tokens stay in memory and renew every 30 s when within 90 s of expiry. `initOidc` never rejects. Errors use `AoError` with `OIDC_*` codes for the upstream bare-error check. |
 | `packages/mobile/lib/oidcIdentity.ts` | new | Parses the identity probe's `auth`. No native modules. |
 | `packages/mobile/lib/oidcState.ts` | new | In-memory sign-in state shared by request helpers and `oidc.ts`. No native modules. |
 | `packages/mobile/lib/bearer.ts` | new | `bearerHeader`: a signed-in machine sends its access token or no header at all; others send the password. |

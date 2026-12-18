@@ -10,6 +10,7 @@ import * as SecureStore from "expo-secure-store";
 import { AoError } from "../../shared/telemetry/ao-error";
 import type { OidcHostAuth } from "./oidcIdentity";
 import { accessTokenEntry, markSignedIn, setAccessToken } from "./oidcState";
+import { request } from "./request";
 
 export { parseIdentityAuth, type OidcHostAuth } from "./oidcIdentity";
 export { currentAccessToken, hasOidc } from "./oidcState";
@@ -55,8 +56,7 @@ const endpointCache = new Map<string, Promise<Endpoints>>();
 function discover(issuer: string): Promise<Endpoints> {
 	let pending = endpointCache.get(issuer);
 	if (!pending) {
-		pending = (async () => {
-			const response = await fetch(`${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`);
+		pending = request(`${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`, {}, async (response) => {
 			if (!response.ok) throw new AoError("OIDC_DISCOVERY_FAILED", `Sign-in provider discovery failed (${response.status}).`);
 			const body = (await response.json()) as { issuer?: string; authorization_endpoint?: string; token_endpoint?: string };
 			if (body.issuer !== issuer) throw new AoError("OIDC_ISSUER_MISMATCH", "Sign-in provider does not match the machine.");
@@ -64,7 +64,7 @@ function discover(issuer: string): Promise<Endpoints> {
 				throw new AoError("OIDC_INSECURE_ENDPOINT", "Sign-in provider endpoints must use HTTPS.");
 			}
 			return { authorization: body.authorization_endpoint, token: body.token_endpoint };
-		})();
+		});
 		endpointCache.set(issuer, pending);
 		pending.catch(() => endpointCache.delete(issuer));
 	}
@@ -72,16 +72,17 @@ function discover(issuer: string): Promise<Endpoints> {
 }
 
 async function tokenRequest(endpoint: string, form: Record<string, string>) {
-	const response = await fetch(endpoint, {
+	return request(endpoint, {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
 		body: new URLSearchParams(form).toString(),
+	}, async (response) => {
+		const body = (await response.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
+		if (!response.ok || !body.access_token) {
+			throw new AoError(body.error === "invalid_grant" ? "OIDC_SIGN_IN_EXPIRED" : "OIDC_TOKEN_REQUEST_FAILED", body.error === "invalid_grant" ? "Your sign-in has expired. Sign in again." : "Sign-in failed. Try again.");
+		}
+		return { accessToken: body.access_token, refreshToken: body.refresh_token, expiresAt: Date.now() + Math.max(60, body.expires_in ?? 300) * 1000 };
 	});
-	const body = (await response.json().catch(() => ({}))) as { access_token?: string; refresh_token?: string; expires_in?: number; error?: string };
-	if (!response.ok || !body.access_token) {
-		throw new AoError(body.error === "invalid_grant" ? "OIDC_SIGN_IN_EXPIRED" : "OIDC_TOKEN_REQUEST_FAILED", body.error === "invalid_grant" ? "Your sign-in has expired. Sign in again." : "Sign-in failed. Try again.");
-	}
-	return { accessToken: body.access_token, refreshToken: body.refresh_token, expiresAt: Date.now() + Math.max(60, body.expires_in ?? 300) * 1000 };
 }
 
 async function saveCredential(hostId: string, credential: Credential): Promise<void> {
